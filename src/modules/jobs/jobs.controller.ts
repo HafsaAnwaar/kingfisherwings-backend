@@ -146,6 +146,7 @@ import {
 import { JobsDashboardQueryDto } from "../../common/dto/dashboard-period-query.dto";
 
 import { CreateJobDto, ScanJobBarcodeDto, UpdateJobDto } from "./dto/job.dto";
+import { CreateHouseJobDto } from "./dto/create-house-job.dto";
 import { UpdateAirJobDetailDto } from "./dto/air-job-detail.dto";
 import {
   UpdateSeaFclJobDetailDto,
@@ -1588,6 +1589,21 @@ export class JobsController {
     return this.service.getHouseJobs(tenantId, id);
   }
 
+  @Post(":id/house-jobs")
+  @RequirePermissions(JOBS_PERMISSIONS.CREATE)
+  @ApiOperation({
+    summary:
+      "Create a house job under this Sea LCL consolidation master (inherits shared transport)",
+  })
+  createHouseJob(
+    @CurrentUser("tenantId") tenantId: string,
+    @CurrentUser("id") actorId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: CreateHouseJobDto,
+  ) {
+    return this.service.createHouseJob(tenantId, id, dto, actorId);
+  }
+
   @Get(":id/tracking/profile")
   @RequirePermissions(JOBS_PERMISSIONS.VIEW)
   @ApiOperation({
@@ -2187,6 +2203,20 @@ export class JobsController {
     @Param("houseJobId", ParseUUIDPipe) houseJobId: string,
   ) {
     return this.seaLcl.detachHouse(tenantId, id, houseJobId, actorId);
+  }
+
+  @Post(":id/lcl/propagate-shared")
+  @RequirePermissions(JOBS_PERMISSIONS.UPDATE)
+  @ApiOperation({
+    summary:
+      "Push master shared transport (ports/carrier/vessel/MBL) onto all house jobs — does not overwrite HBL/parties/cargo",
+  })
+  propagateLclShared(
+    @CurrentUser("tenantId") tenantId: string,
+    @CurrentUser("id") actorId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
+    return this.seaLcl.propagateShared(tenantId, id, actorId);
   }
 
   @Post(":id/lcl/milestones/cargo-received-at-cfs")
