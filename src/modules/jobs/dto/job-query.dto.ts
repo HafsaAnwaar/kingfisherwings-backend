@@ -138,6 +138,13 @@ export class JobQueryDto {
   masters_only?: boolean;
 
   @ApiPropertyOptional({
+    description: "Filter consolidation masters (is_consolidation flag).",
+  })
+  @IsOptional()
+  @Transform(({ value }) => value === "true" || value === true)
+  is_consolidation?: boolean;
+
+  @ApiPropertyOptional({
     format: "uuid",
     description: "House jobs under this master.",
   })

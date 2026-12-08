@@ -21,6 +21,7 @@ export class SeaLclService {
           tenant_id: tenantId,
           parent_job_id: masterJobId,
           deleted_at: null,
+          is_sub_job: false,
         },
         include: {
           cargo_lines: { where: { deleted_at: null } },
@@ -49,13 +50,49 @@ export class SeaLclService {
         },
       );
 
+      const capacityCbm = await this.resolveMasterCapacityCbm(
+        tx,
+        tenantId,
+        masterJobId,
+      );
+      const utilizationPct =
+        capacityCbm > 0
+          ? Math.round((totals.volume_cbm / capacityCbm) * 1000) / 10
+          : null;
+      const warnings: string[] = [];
+      if (capacityCbm > 0 && totals.volume_cbm > capacityCbm) {
+        warnings.push(
+          `House CBM (${totals.volume_cbm.toFixed(3)}) exceeds master capacity (${capacityCbm.toFixed(3)}) — utilization ${utilizationPct}%.`,
+        );
+      }
+
+      const milestones = await tx.jobMilestone.findMany({
+        where: {
+          tenant_id: tenantId,
+          job_id: masterJobId,
+          deleted_at: null,
+        },
+        orderBy: { created_at: "asc" },
+        select: {
+          milestone: true,
+          planned_date: true,
+          actual_date: true,
+          completed_at: true,
+        },
+      });
+
       return {
         master_job_id: master.id,
         master_job_number: master.job_number,
         job_type: master.job_type,
+        is_consolidation: master.is_consolidation,
         consolidation_number:
           master.sea_lcl_details?.consolidation_number ?? null,
         cfs_warehouse_id: master.sea_lcl_details?.cfs_warehouse_id ?? null,
+        capacity_cbm: capacityCbm > 0 ? capacityCbm : null,
+        utilization_pct: utilizationPct,
+        warnings,
+        milestones,
         totals: {
           ...totals,
           gross_weight: Math.round(totals.gross_weight * 1000) / 1000,
@@ -100,6 +137,12 @@ export class SeaLclService {
         throw new NotFoundException("House job not found.");
       }
 
+      if (house.is_sub_job) {
+        throw new BadRequestException(
+          "Operational sub-jobs cannot be attached as consolidation houses.",
+        );
+      }
+
       if (house.job_type !== master.job_type) {
         throw new BadRequestException(
           "House job must be the same job_type as the master.",
@@ -113,7 +156,7 @@ export class SeaLclService {
       }
 
       if (house.parent_job_id === masterJobId) {
-        return house;
+        return { success: true, data: house, warnings: [] as string[] };
       }
 
       if (house.parent_job_id) {
@@ -134,10 +177,72 @@ export class SeaLclService {
         );
       }
 
-      return tx.job.update({
+      const updated = await tx.job.update({
         where: { id: dto.house_job_id },
-        data: { parent_job_id: masterJobId, updated_by: actorId },
+        data: {
+          parent_job_id: masterJobId,
+          is_consolidation: false,
+          // Inherit shared transport scalars from master
+          origin_port_id: master.origin_port_id,
+          dest_port_id: master.dest_port_id,
+          vessel_name: master.vessel_name,
+          voyage_number: master.voyage_number,
+          line_code: master.line_code,
+          etd: master.etd,
+          eta: master.eta,
+          updated_by: actorId,
+        },
       });
+
+      if (!master.is_consolidation) {
+        await tx.job.update({
+          where: { id: masterJobId },
+          data: { is_consolidation: true, updated_by: actorId },
+        });
+      }
+
+      await this.copySharedDetailOntoHouse(
+        tx,
+        tenantId,
+        masterJobId,
+        dto.house_job_id,
+        actorId,
+      );
+
+      const capacityCbm = await this.resolveMasterCapacityCbm(
+        tx,
+        tenantId,
+        masterJobId,
+      );
+      const houseSum = await tx.job.aggregate({
+        where: {
+          tenant_id: tenantId,
+          parent_job_id: masterJobId,
+          deleted_at: null,
+        },
+        _sum: { volume_cbm: true },
+      });
+      const used = Number(houseSum._sum.volume_cbm ?? 0);
+      const warnings: string[] = [];
+      if (capacityCbm > 0 && used > capacityCbm) {
+        warnings.push(
+          `House CBM (${used.toFixed(3)}) exceeds master capacity (${capacityCbm.toFixed(3)}).`,
+        );
+      }
+
+      await tx.auditLog.create({
+        data: {
+          tenant_id: tenantId,
+          user_id: actorId ?? null,
+          action: "CONSOL_ATTACH",
+          entity: "JOB",
+          entity_id: masterJobId,
+          new_values: { house_job_id: dto.house_job_id },
+          metadata: { warnings },
+        },
+      });
+
+      return { success: true, data: updated, warnings };
     });
   }
 
@@ -163,10 +268,93 @@ export class SeaLclService {
         throw new NotFoundException("House job not found under this master.");
       }
 
-      return tx.job.update({
+      const updated = await tx.job.update({
         where: { id: houseJobId },
         data: { parent_job_id: null, updated_by: actorId },
       });
+
+      await tx.auditLog.create({
+        data: {
+          tenant_id: tenantId,
+          user_id: actorId ?? null,
+          action: "CONSOL_DETACH",
+          entity: "JOB",
+          entity_id: masterJobId,
+          old_values: { house_job_id: houseJobId },
+        },
+      });
+
+      return { success: true, data: updated };
+    });
+  }
+
+  /**
+   * Push master's shared transport (ports/carrier/vessel/MBL) onto all houses.
+   * Does not overwrite HBL, parties, or cargo. Distinct from routing-legs push-to-subjobs.
+   */
+  async propagateShared(
+    tenantId: string,
+    masterJobId: string,
+    actorId?: string,
+  ) {
+    return this.prisma.runWithTenant(tenantId, async (tx) => {
+      const master = await this.getLclMasterOrThrow(tx, tenantId, masterJobId);
+      const houses = await tx.job.findMany({
+        where: {
+          tenant_id: tenantId,
+          parent_job_id: masterJobId,
+          deleted_at: null,
+          is_sub_job: false,
+        },
+        select: { id: true },
+      });
+
+      for (const h of houses) {
+        await tx.job.update({
+          where: { id: h.id },
+          data: {
+            origin_port_id: master.origin_port_id,
+            dest_port_id: master.dest_port_id,
+            vessel_name: master.vessel_name,
+            voyage_number: master.voyage_number,
+            line_code: master.line_code,
+            etd: master.etd,
+            eta: master.eta,
+            updated_by: actorId,
+          },
+        });
+        await this.copySharedDetailOntoHouse(
+          tx,
+          tenantId,
+          masterJobId,
+          h.id,
+          actorId,
+        );
+      }
+
+      if (!master.is_consolidation && houses.length > 0) {
+        await tx.job.update({
+          where: { id: masterJobId },
+          data: { is_consolidation: true, updated_by: actorId },
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          tenant_id: tenantId,
+          user_id: actorId ?? null,
+          action: "CONSOL_PROPAGATE",
+          entity: "JOB",
+          entity_id: masterJobId,
+          metadata: { house_count: houses.length },
+        },
+      });
+
+      return {
+        success: true,
+        master_job_id: masterJobId,
+        updated_house_count: houses.length,
+      };
     });
   }
 
@@ -295,7 +483,92 @@ export class SeaLclService {
       );
     }
 
+    if (master.is_sub_job) {
+      throw new BadRequestException(
+        "Operational sub-jobs cannot be consolidation masters.",
+      );
+    }
+
     return master;
+  }
+
+  private async resolveMasterCapacityCbm(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    masterJobId: string,
+  ): Promise<number> {
+    const containers = await tx.jobContainer.findMany({
+      where: { tenant_id: tenantId, job_id: masterJobId, deleted_at: null },
+      select: { cubic_capacity: true, container_type_id: true },
+    });
+    const typeIds = [
+      ...new Set(containers.map((c) => c.container_type_id).filter(Boolean)),
+    ];
+    const types = typeIds.length
+      ? await tx.containerType.findMany({
+          where: { tenant_id: tenantId, id: { in: typeIds } },
+          select: { id: true, volume_cbm: true },
+        })
+      : [];
+    const typeMap = new Map(types.map((t) => [t.id, Number(t.volume_cbm ?? 0)]));
+    let capacity = containers.reduce((sum, c) => {
+      const cap = Number(
+        c.cubic_capacity ?? typeMap.get(c.container_type_id) ?? 0,
+      );
+      return sum + (Number.isFinite(cap) ? cap : 0);
+    }, 0);
+
+    if (capacity <= 0) {
+      const master = await tx.job.findFirst({
+        where: { id: masterJobId },
+        select: { container_type_id: true, container_count: true },
+      });
+      if (master?.container_type_id) {
+        const ct = await tx.containerType.findFirst({
+          where: { id: master.container_type_id, tenant_id: tenantId },
+          select: { volume_cbm: true },
+        });
+        capacity =
+          Number(ct?.volume_cbm ?? 0) * Math.max(master.container_count ?? 1, 1);
+      }
+    }
+    return capacity;
+  }
+
+  private async copySharedDetailOntoHouse(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    masterJobId: string,
+    houseJobId: string,
+    actorId?: string,
+  ) {
+    const masterDetail = await tx.seaLclJobDetail.findFirst({
+      where: { job_id: masterJobId, tenant_id: tenantId, deleted_at: null },
+    });
+    if (!masterDetail) return;
+    const houseDetail = await tx.seaLclJobDetail.findFirst({
+      where: { job_id: houseJobId, tenant_id: tenantId, deleted_at: null },
+    });
+    if (!houseDetail) return;
+    await tx.seaLclJobDetail.update({
+      where: { id: houseDetail.id },
+      data: {
+        shipping_line_id: masterDetail.shipping_line_id,
+        vessel_id: masterDetail.vessel_id,
+        voyage_number: masterDetail.voyage_number,
+        mbl_number: masterDetail.mbl_number,
+        booking_number: masterDetail.booking_number,
+        carrier_booking_ref: masterDetail.carrier_booking_ref,
+        place_of_receipt: masterDetail.place_of_receipt,
+        place_of_delivery: masterDetail.place_of_delivery,
+        port_of_loading_id: masterDetail.port_of_loading_id,
+        port_of_discharge_id: masterDetail.port_of_discharge_id,
+        etd: masterDetail.etd,
+        eta: masterDetail.eta,
+        freight_terms: masterDetail.freight_terms,
+        updated_by: actorId,
+      },
+    });
   }
 
   private async assertLclJob(

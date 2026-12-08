@@ -369,6 +369,26 @@ export class JobDetailService {
           ? String(dto.line_no)
           : undefined;
     const mawbPatch = this.mergeShowAllMawbDto(dto);
+
+    if (job.parent_job_id) {
+      const touchesShared =
+        dto.origin_port_id !== undefined ||
+        dto.origin_port_name !== undefined ||
+        dto.origin_port_code !== undefined ||
+        dto.dest_port_id !== undefined ||
+        dto.dest_port_name !== undefined ||
+        dto.dest_port_code !== undefined ||
+        vesselName !== undefined ||
+        dto.voyage_number !== undefined ||
+        lineCode !== undefined ||
+        this.isMeaningfulShowAllValue(dto.mbl_number) ||
+        this.isMeaningfulShowAllValue(dto.bl_number);
+      if (touchesShared) {
+        throw new BadRequestException(
+          "Shared transport fields are owned by the master consolidation job.",
+        );
+      }
+    }
     /**
      * FE echoes the full show_all GET payload. Mode-incompatible keys come
      * back as null (air gets vessel_name:null; sea gets mawb_number:null).

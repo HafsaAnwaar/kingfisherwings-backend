@@ -2729,6 +2729,8 @@ model Job {
 
   /// House job if set (points at the Master); NULL means this job IS a master (or a standalone job with no consolidation).
   parent_job_id         String? @db.Uuid
+  /// True when this job is an explicit consolidation master (Sea LCL / air consol). Houses keep false.
+  is_consolidation      Boolean @default(false)
   /// True when created via POST /jobs/:id/sub-jobs (operational sub-file under a parent).
   is_sub_job            Boolean @default(false)
   /// Set when this job originated from a won Quotation — the reverse of Quotation.converted_job_id.
@@ -2886,6 +2888,7 @@ model Job {
   @@index([tenant_id, etd])
   @@index([tenant_id, created_at(sort: Desc)])
   @@index([tenant_id, parent_job_id])
+  @@index([tenant_id, is_consolidation])
   @@index([tenant_id, company_id])
   @@index([tenant_id, billing_party_id])
   @@index([tenant_id, department_id])

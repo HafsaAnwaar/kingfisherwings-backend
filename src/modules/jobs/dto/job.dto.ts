@@ -47,6 +47,14 @@ export class CreateJobDto {
   @IsUUID()
   parent_job_id?: string;
 
+  @ApiPropertyOptional({
+    description:
+      "Mark as consolidation master (Sea LCL). Cannot combine with parent_job_id.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  is_consolidation?: boolean;
+
   @ApiProperty({ format: "uuid", description: "Shipper (Party)." })
   @IsUUID()
   shipper_id!: string;
