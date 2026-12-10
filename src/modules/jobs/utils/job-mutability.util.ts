@@ -7,18 +7,40 @@ import { JOBS_PERMISSIONS } from "../constants/jobs-permission.constants";
 export const CLOSED_JOB_LOCK_MESSAGE =
   "Job is closed. Request reopen and wait for Tenant Admin approval.";
 
+export const TERMINAL_JOB_LOCK_MESSAGE =
+  "Job is closed or cancelled. Request reopen and wait for Tenant Admin approval.";
+
 export function isJobClosed(
   status: JobStatus | string | null | undefined,
 ): boolean {
   return status === JobStatus.CLOSED || status === "CLOSED";
 }
 
-/** Hard lock: reject any mutation while Job.status is CLOSED. */
+export function isJobTerminalLocked(
+  status: JobStatus | string | null | undefined,
+): boolean {
+  return (
+    isJobClosed(status) ||
+    status === JobStatus.CANCELLED ||
+    status === "CANCELLED"
+  );
+}
+
+/** Hard lock: reject mutation while Job.status is CLOSED. */
 export function assertJobNotClosed(
   status: JobStatus | string | null | undefined,
 ): void {
   if (isJobClosed(status)) {
     throw new BadRequestException(CLOSED_JOB_LOCK_MESSAGE);
+  }
+}
+
+/** Hard lock: reject mutation while CLOSED or CANCELLED (use reopen flow). */
+export function assertJobMutable(
+  status: JobStatus | string | null | undefined,
+): void {
+  if (isJobTerminalLocked(status)) {
+    throw new BadRequestException(TERMINAL_JOB_LOCK_MESSAGE);
   }
 }
 

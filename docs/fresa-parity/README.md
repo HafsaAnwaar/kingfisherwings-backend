@@ -23,6 +23,7 @@ Living docs for 1A backend parity with [OPERATION TRAINING_BLOGS.pdf](../OPERATI
 | [shipment-detail.md](./shipment-detail.md) | Match (detail tabs + toolbar + proxies) |
 | [job-console.md](./job-console.md) | Match |
 | [consolidation.md](./consolidation.md) | Sea LCL consol P0+P1 (master/house) |
+| [door-to-door.md](./door-to-door.md) | D2D on AIR/SEA + close/cancel reason |
 | [job-detail.md](./job-detail.md) | Match (detail tabs + status catalog + GPUM + booking form + thin tabs) |
 | [job-fe-shell.md](./job-fe-shell.md) | FE OpenAPI checklist (separate FE repo) |
 | [job-organization.md](./job-organization.md) | Organization tab (add/select/create party) |

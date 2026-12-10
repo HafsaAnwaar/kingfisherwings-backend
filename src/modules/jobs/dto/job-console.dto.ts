@@ -1,10 +1,13 @@
-import { ApiPropertyOptional } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import {
   IsArray,
   IsBoolean,
   IsOptional,
+  IsString,
   IsUUID,
+  MinLength,
+  ValidateIf,
   ValidateNested,
 } from "class-validator";
 import { CreateShipmentDto } from "../../shipments/dto/shipment.dto";
@@ -98,6 +101,27 @@ export class CloseJobDto {
   @IsOptional()
   @IsBoolean()
   force?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      "Close reason (min 3). Required unless force=true; if sent with force, still min 3.",
+    minLength: 3,
+  })
+  @ValidateIf(
+    (o: CloseJobDto) =>
+      o.force !== true ||
+      (o.reason !== undefined && o.reason !== null && o.reason !== ""),
+  )
+  @IsString()
+  @MinLength(3)
+  reason?: string;
+}
+
+export class CancelJobDto {
+  @ApiProperty({ description: "Required cancel reason", minLength: 3 })
+  @IsString()
+  @MinLength(3)
+  reason!: string;
 }
 
 export class ProrateToShipmentsDto {

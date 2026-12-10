@@ -44,9 +44,15 @@ import {
   seesAllJobDepartments,
 } from "../../common/utils/job-type-access.util";
 import {
+  assertJobMutable,
   assertJobNotClosed,
   isTransportHandoffOnly,
 } from "./utils/job-mutability.util";
+import {
+  DOOR_TO_DOOR_JOB_TYPES,
+  hasDoorToDoorSee,
+  hasDoorToDoorWrite,
+} from "../../common/constants/module-permission-tree";
 import {
   jobStatusesForCategory,
   OPEN_JOB_STATUSES,
@@ -55,6 +61,10 @@ import { MasterLabelService } from "../masters/master-label.service";
 import { PortsService } from "../masters/ports/ports.service";
 import { ShipmentsService } from "../shipments/shipments.service";
 import { JobOrganizationService } from "./job-organization.service";
+import {
+  D2dBookingService,
+  D2D_TAG,
+} from "./d2d-booking.service";
 
 import { CreateJobDto, UpdateJobDto } from "./dto/job.dto";
 import {
@@ -168,6 +178,7 @@ export class JobsService {
     private readonly jobDates: JobDateService,
     private readonly ports: PortsService,
     private readonly jobOrganizations: JobOrganizationService,
+    private readonly d2dBookings: D2dBookingService,
   ) {}
 
   // ============================================================
@@ -181,11 +192,25 @@ export class JobsService {
     permissions?: string[],
     role?: string | null,
   ): Promise<Job> {
-    if (permissions && !canWriteJobTypeForActor(permissions, dto.job_type, role)) {
+    const d2d = D2dBookingService.normalizeCreateInput({
+      job_type: String(dto.job_type),
+      tags: dto.tags,
+      service_scope: dto.service_scope,
+      d2d_air_details: dto.d2d_air_details,
+      d2d_sea_details: dto.d2d_sea_details,
+      load_type: dto.load_type,
+    });
+
+    if (
+      permissions &&
+      !canWriteJobTypeForActor(permissions, d2d.jobType, role) &&
+      !(d2d.isD2d && hasDoorToDoorWrite(permissions))
+    ) {
       throw new ForbiddenException(
-        `You do not have write access for ${dto.job_type} jobs.`,
+        `You do not have write access for ${d2d.jobType} jobs.`,
       );
     }
+
     const branchCode = dto.branch_id
       ? (
           await this.prisma.runWithTenant(tenantId, (tx) =>
@@ -204,7 +229,8 @@ export class JobsService {
       tenantId,
       "JOB_NUMBER",
       {
-        extraSegment: JOB_TYPE_CODE[dto.job_type],
+        extraSegment:
+          d2d.numberSegment ?? JOB_TYPE_CODE[d2d.jobType],
         branchCode,
       },
     );
@@ -260,7 +286,7 @@ export class JobsService {
           );
         }
 
-        if (parentJob.job_type !== dto.job_type) {
+        if (parentJob.job_type !== d2d.jobType) {
           throw new BadRequestException(
             "A house job must be the same job_type as its master.",
           );
@@ -274,11 +300,11 @@ export class JobsService {
       }
 
       const barcodeValue = barcodeFromJobNumber(jobNumber);
-      const defaultScope = defaultServiceScopeForJobType(dto.job_type);
+      const defaultScope = defaultServiceScopeForJobType(d2d.jobType);
       const etdDate = dto.etd ? new Date(dto.etd) : undefined;
       const etaDate = dto.eta ? new Date(dto.eta) : undefined;
       const jobDate = await this.jobDates.resolveForJob(tenantId, {
-        job_type: dto.job_type,
+        job_type: d2d.jobType,
         etd: etdDate ?? parentJob?.etd ?? undefined,
         eta: etaDate ?? parentJob?.eta ?? undefined,
       });
@@ -293,7 +319,7 @@ export class JobsService {
           job_number: jobNumber,
           tracking_token: mintTrackingToken(),
           barcode_value: barcodeValue,
-          job_type: dto.job_type,
+          job_type: d2d.jobType,
           status: "BOOKING_CONFIRMED",
           status_code: "BOOKING_CONFIRMED",
           job_date: jobDate,
@@ -332,7 +358,7 @@ export class JobsService {
           dg_class: dto.dg_class,
           notes: dto.notes,
           customer_remarks: dto.customer_remarks,
-          tags: dto.tags ?? [],
+          tags: d2d.tags,
           etd: inheritFromMaster ? (parentJob!.etd ?? etdDate) : etdDate,
           eta: inheritFromMaster ? (parentJob!.eta ?? etaDate) : etaDate,
           vessel_name: inheritFromMaster ? parentJob!.vessel_name : undefined,
@@ -341,7 +367,7 @@ export class JobsService {
             : undefined,
           line_code: inheritFromMaster ? parentJob!.line_code : undefined,
           service_scope:
-            dto.service_scope ??
+            d2d.serviceScope ??
             parentJob?.service_scope ??
             defaultScope,
           origin_door_address: dto.origin_door_address,
@@ -366,7 +392,19 @@ export class JobsService {
         actorId,
       );
 
-      await seedJobTypeExtras(tx, tenantId, job.id, dto.job_type, actorId);
+      await seedJobTypeExtras(tx, tenantId, job.id, d2d.jobType, actorId);
+
+      if (d2d.isD2d && d2d.mode) {
+        await this.d2dBookings.seedFromCreateTx(
+          tx,
+          tenantId,
+          job,
+          d2d.mode,
+          dto.d2d_air_details,
+          dto.d2d_sea_details,
+          actorId,
+        );
+      }
 
       if (parentJob) {
         if (!parentJob.is_consolidation) {
@@ -396,8 +434,12 @@ export class JobsService {
             job_type: job.job_type,
             status: job.status,
             parent_job_id: job.parent_job_id,
+            tags: job.tags,
           },
-          metadata: { number: job.job_number },
+          metadata: {
+            number: job.job_number,
+            door_to_door: d2d.isD2d,
+          },
         },
       });
 
@@ -813,7 +855,7 @@ export class JobsService {
       // Same visibility base as GET /jobs/dashboard-counts.job_count.
       // Ops "department" is job_type from saved grants — not org department_id,
       // not created_by / ops_user_id / salesperson unless the query sends them.
-      const visibleJobTypes = await resolveVisibleJobTypes(
+      let visibleJobTypes = await resolveVisibleJobTypes(
         tx,
         tenantId,
         _actor?.userId,
@@ -823,6 +865,12 @@ export class JobsService {
         _actor?.role,
         _actor?.permissions,
       );
+      const d2dSeeEarly = hasDoorToDoorSee(_actor?.permissions);
+      if (d2dSeeEarly && visibleJobTypes !== null) {
+        visibleJobTypes = [
+          ...new Set([...visibleJobTypes, ...DOOR_TO_DOOR_JOB_TYPES]),
+        ];
+      }
 
       let actorDepartmentId: string | null = null;
       if (!isAdmin && _actor?.userId) {
@@ -954,6 +1002,23 @@ export class JobsService {
       if (query.masters_only) where.parent_job_id = null;
       if (query.is_consolidation === true) where.is_consolidation = true;
       if (query.is_consolidation === false) where.is_consolidation = false;
+
+      // Door-to-Door isolation: tagged jobs stay out of plain Air/Sea lists
+      // unless explicitly requested or caller has operations_door_to_door.
+      const d2dSee = d2dSeeEarly;
+      if (query.door_to_door === true) {
+        if (!isAdmin && !d2dSee) {
+          throw new ForbiddenException(
+            "Door-to-Door list requires operations.door_to_door access.",
+          );
+        }
+        andFilters.push({ tags: { has: D2D_TAG } });
+      } else if (query.tag) {
+        andFilters.push({ tags: { has: query.tag } });
+      } else if (!isAdmin && !query.include_door_to_door) {
+        // Classic air/sea (and other) lists hide D2D-tagged rows.
+        andFilters.push({ NOT: { tags: { has: D2D_TAG } } });
+      }
       // List is job_type scope only — not created_by, not quote-conversion.
 
       if (query.from_date || query.to_date) {
@@ -2073,13 +2138,10 @@ export class JobsService {
       const existing = await this.getOrThrow(tx, tenantId, id);
       this.assertDepartmentAccess(existing, access, "write");
 
-      if (
-        existing.status === "COMPLETED" ||
-        existing.status === "CANCELLED"
-      ) {
+      if (existing.status === "COMPLETED") {
         throw new BadRequestException(`Cannot edit a ${existing.status} job.`);
       }
-      assertJobNotClosed(existing.status);
+      assertJobMutable(existing.status);
 
       const {
         etd,
@@ -2087,6 +2149,9 @@ export class JobsService {
         create_origin_port: _co,
         create_dest_port: _cd,
         is_consolidation: isConsolPatch,
+        d2d_air_details: _d2dAir,
+        d2d_sea_details: _d2dSea,
+        load_type: _loadType,
         ...rest
       } = dto as UpdateJobDto & { is_consolidation?: boolean };
 
@@ -2272,6 +2337,12 @@ export class JobsService {
     access?: { permissions?: string[] | null; role?: string | null },
   ): Promise<Job> {
     const force = dto?.force === true;
+    const reason = dto?.reason?.trim();
+    if (!force && (!reason || reason.length < 3)) {
+      throw new BadRequestException(
+        "Close reason is required (min 3 characters).",
+      );
+    }
     if (!force) {
       const checklist = await this.getCloseChecklist(tenantId, id);
       if (!checklist.can_close) {
@@ -2311,11 +2382,14 @@ export class JobsService {
         }
       }
 
+      const closedAt = new Date();
       const updated = await tx.job.update({
         where: { id },
         data: {
           status: "CLOSED",
           status_code: "CLOSED",
+          close_reason: reason || job.close_reason,
+          closed_at: closedAt,
           updated_by: actorId,
         },
       });
@@ -2339,8 +2413,12 @@ export class JobsService {
           entity: "JOB",
           entity_id: id,
           old_values: { status: job.status },
-          new_values: { status: "CLOSED" },
-          metadata: { force: force === true },
+          new_values: {
+            status: "CLOSED",
+            close_reason: reason ?? null,
+            closed_at: closedAt.toISOString(),
+          },
+          metadata: { force: force === true, reason: reason ?? null },
         },
       });
 
@@ -2353,7 +2431,15 @@ export class JobsService {
     id: string,
     actorId?: string,
     access?: { permissions?: string[] | null; role?: string | null },
+    dto?: { reason: string },
   ): Promise<Job> {
+    const reason = dto?.reason?.trim();
+    if (!reason || reason.length < 3) {
+      throw new BadRequestException(
+        "Cancel reason is required (min 3 characters).",
+      );
+    }
+
     return this.prisma.runWithTenant(tenantId, async (tx) => {
       const job = await this.getOrThrow(tx, tenantId, id);
       this.assertDepartmentAccess(job, access, "write");
@@ -2368,9 +2454,16 @@ export class JobsService {
         throw new ConflictException("Job is already cancelled.");
       }
 
+      const cancelledAt = new Date();
       const updated = await tx.job.update({
         where: { id },
-        data: { status: "CANCELLED", updated_by: actorId },
+        data: {
+          status: "CANCELLED",
+          status_code: "CANCELLED",
+          cancel_reason: reason,
+          cancelled_at: cancelledAt,
+          updated_by: actorId,
+        },
       });
 
       await tx.auditLog.create({
@@ -2381,7 +2474,12 @@ export class JobsService {
           entity: "JOB",
           entity_id: id,
           old_values: { status: job.status },
-          new_values: { status: "CANCELLED" },
+          new_values: {
+            status: "CANCELLED",
+            cancel_reason: reason,
+            cancelled_at: cancelledAt.toISOString(),
+          },
+          metadata: { reason },
         },
       });
 
@@ -5573,7 +5671,7 @@ export class JobsService {
     opts?: { sync?: boolean },
   ) {
     const job = await this.findOne(tenantId, jobId);
-    assertDocumentAllowedForJobType(job.job_type, documentType);
+    assertDocumentAllowedForJobType(job.job_type, documentType, job.tags);
 
     const options = {
       bl_id: dto.bl_id,

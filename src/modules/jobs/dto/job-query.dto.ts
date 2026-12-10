@@ -145,6 +145,28 @@ export class JobQueryDto {
   is_consolidation?: boolean;
 
   @ApiPropertyOptional({
+    description: "List Door-to-Door tagged jobs only (requires door_to_door ACL).",
+  })
+  @IsOptional()
+  @Transform(({ value }) => value === "true" || value === true)
+  door_to_door?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      "When true, do not hide door_to_door-tagged rows from classic Air/Sea lists.",
+  })
+  @IsOptional()
+  @Transform(({ value }) => value === "true" || value === true)
+  include_door_to_door?: boolean;
+
+  @ApiPropertyOptional({
+    description: "Filter jobs whose tags array contains this value.",
+  })
+  @IsOptional()
+  @IsString()
+  tag?: string;
+
+  @ApiPropertyOptional({
     format: "uuid",
     description: "House jobs under this master.",
   })

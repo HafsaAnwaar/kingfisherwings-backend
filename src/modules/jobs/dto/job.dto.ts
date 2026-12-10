@@ -5,6 +5,7 @@ import {
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsIn,
   IsInt,
   IsNumber,
   IsOptional,
@@ -18,11 +19,24 @@ import {
 } from "class-validator";
 import { JobType, ServiceScope, CargoCategory } from "@prisma/client";
 import { CreatePortDto } from "../../masters/dto/port.dto";
+import {
+  UpsertD2dAirDetailsDto,
+  UpsertD2dSeaDetailsDto,
+} from "./d2d-booking.dto";
+
+const CREATE_JOB_TYPE_VALUES = [
+  ...Object.values(JobType),
+  "DOOR_TO_DOOR_AIR",
+  "DOOR_TO_DOOR_SEA",
+];
 
 export class CreateJobDto {
-  @ApiProperty({ enum: JobType })
-  @IsEnum(JobType)
-  job_type!: JobType;
+  @ApiProperty({
+    description:
+      "Core JobType, or FE aliases DOOR_TO_DOOR_AIR / DOOR_TO_DOOR_SEA (mapped to AIR_EXPORT / SEA_*_EXPORT).",
+  })
+  @IsIn(CREATE_JOB_TYPE_VALUES)
+  job_type!: JobType | "DOOR_TO_DOOR_AIR" | "DOOR_TO_DOOR_SEA";
 
   @ApiPropertyOptional({ format: "uuid" })
   @IsOptional()
@@ -243,6 +257,25 @@ export class CreateJobDto {
   @IsString()
   @MaxLength(50)
   portnet_ref_no?: string;
+
+  @ApiPropertyOptional({
+    description: "Sea D2D load type when job_type is DOOR_TO_DOOR_SEA (FCL|LCL).",
+  })
+  @IsOptional()
+  @IsIn(["FCL", "LCL", "fcl", "lcl"])
+  load_type?: string;
+
+  @ApiPropertyOptional({ type: () => UpsertD2dAirDetailsDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => UpsertD2dAirDetailsDto)
+  d2d_air_details?: UpsertD2dAirDetailsDto;
+
+  @ApiPropertyOptional({ type: () => UpsertD2dSeaDetailsDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => UpsertD2dSeaDetailsDto)
+  d2d_sea_details?: UpsertD2dSeaDetailsDto;
 }
 
 export class UpdateJobDto extends PartialType(CreateJobDto) {}
