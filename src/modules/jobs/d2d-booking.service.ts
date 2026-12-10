@@ -547,8 +547,8 @@ export class D2dBookingService {
           data: {
             tenant_id: tenantId,
             d2d_booking_id: bookingId,
-            load_type: dto.load_type ?? "FCL",
             ...data,
+            load_type: dto.load_type ?? "FCL",
             is_imdg: dto.is_imdg ?? false,
             is_oog_overweight: dto.is_oog_overweight ?? false,
             is_ispm15: dto.is_ispm15 ?? false,

@@ -2152,6 +2152,7 @@ export class JobsService {
         d2d_air_details: _d2dAir,
         d2d_sea_details: _d2dSea,
         load_type: _loadType,
+        job_type: jobTypePatch,
         ...rest
       } = dto as UpdateJobDto & { is_consolidation?: boolean };
 
@@ -2171,21 +2172,34 @@ export class JobsService {
         );
       }
 
+      let resolvedJobType: JobType | undefined;
+      if (jobTypePatch !== undefined) {
+        resolvedJobType = D2dBookingService.normalizeCreateInput({
+          job_type: String(jobTypePatch),
+          tags: existing.tags,
+        }).jobType;
+      }
+
+      const updateData: Prisma.JobUncheckedUpdateInput = {
+        ...(rest as Prisma.JobUncheckedUpdateInput),
+        ...(resolvedJobType !== undefined
+          ? { job_type: resolvedJobType }
+          : {}),
+        ...(isConsolPatch !== undefined
+          ? { is_consolidation: isConsolPatch }
+          : {}),
+        ...(originPortId !== undefined
+          ? { origin_port_id: originPortId }
+          : {}),
+        ...(destPortId !== undefined ? { dest_port_id: destPortId } : {}),
+        ...(etd ? { etd: new Date(etd) } : {}),
+        ...(eta ? { eta: new Date(eta) } : {}),
+        updated_by: actorId,
+      };
+
       const updated = await tx.job.update({
         where: { id },
-        data: {
-          ...rest,
-          ...(isConsolPatch !== undefined
-            ? { is_consolidation: isConsolPatch }
-            : {}),
-          ...(originPortId !== undefined
-            ? { origin_port_id: originPortId }
-            : {}),
-          ...(destPortId !== undefined ? { dest_port_id: destPortId } : {}),
-          ...(etd ? { etd: new Date(etd) } : {}),
-          ...(eta ? { eta: new Date(eta) } : {}),
-          updated_by: actorId,
-        },
+        data: updateData,
       });
 
       if (
