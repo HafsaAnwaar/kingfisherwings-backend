@@ -42,6 +42,7 @@ import {
   seesAllJobDepartments,
 } from "../../common/utils/job-type-access.util";
 import {
+  assertJobMutable,
   assertJobNotClosed,
   assertTenantAdmin,
   isHandoffLimitedAudience,
@@ -332,13 +333,10 @@ export class JobDetailService {
     permissions?: string[] | null,
   ) {
     const job = await this.loadJob(tenantId, id, permissions ?? undefined, role, actorId);
-    if (
-      job.status === "COMPLETED" ||
-      job.status === "CANCELLED"
-    ) {
+    if (job.status === "COMPLETED") {
       throw new BadRequestException(`Cannot edit a ${job.status} job.`);
     }
-    assertJobNotClosed(job.status);
+    assertJobMutable(job.status);
     const limited = await this.resolveHandoffLimited(
       tenantId,
       job,
@@ -981,9 +979,9 @@ export class JobDetailService {
         "Transport handoff users cannot pass the job to another department.",
       );
     }
-    if (job.status === "CLOSED") {
+    if (job.status === "CLOSED" || job.status === "CANCELLED") {
       throw new BadRequestException(
-        "Job is closed. Request reopen and wait for Tenant Admin approval.",
+        "Job is closed or cancelled. Request reopen and wait for Tenant Admin approval.",
       );
     }
     if (systemStatus === "CLOSED") {
@@ -997,8 +995,8 @@ export class JobDetailService {
       );
     }
     if (systemStatus === "CANCELLED") {
-      warnings.push(
-        "Prefer POST /jobs/:id/cancel for audited cancellation workflow.",
+      throw new BadRequestException(
+        "Use POST /jobs/:id/cancel with a reason to cancel a job.",
       );
     }
 

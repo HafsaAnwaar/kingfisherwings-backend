@@ -71,6 +71,11 @@ export const MODULE_PERMISSION_TREE: PermissionModuleNode[] = [
       { key: "nvocc_import", label: "NVOCC Import", jobType: "NVOCC_IMPORT" },
       { key: "service_job", label: "Service Job", jobType: "SERVICE_JOB" },
       { key: "warehouse", label: "Warehouse jobs", jobType: "WAREHOUSE" },
+      {
+        key: "door_to_door",
+        label: "Door to Door",
+        // No single JobType — D2D uses AIR_*/SEA_* + tag door_to_door.
+      },
     ],
   },
   {
@@ -252,6 +257,34 @@ export function operationsWriteCode(jobType: JobType): string {
 export function hasAnyOperationsMatrix(permissions: string[]): boolean {
   return permissions.some((p) => p.startsWith("operations_"));
 }
+
+export const DOOR_TO_DOOR_PERMISSION = {
+  see: matrixPermissionCode("operations", "door_to_door", "see"),
+  read: matrixPermissionCode("operations", "door_to_door", "read"),
+  write: matrixPermissionCode("operations", "door_to_door", "write"),
+} as const;
+
+export function hasDoorToDoorSee(permissions: string[] | null | undefined): boolean {
+  const perms = permissions ?? [];
+  return (
+    perms.includes(DOOR_TO_DOOR_PERMISSION.see) ||
+    perms.includes(DOOR_TO_DOOR_PERMISSION.read) ||
+    perms.includes(DOOR_TO_DOOR_PERMISSION.write)
+  );
+}
+
+export function hasDoorToDoorWrite(
+  permissions: string[] | null | undefined,
+): boolean {
+  return (permissions ?? []).includes(DOOR_TO_DOOR_PERMISSION.write);
+}
+
+/** Underlying job types used by Door-to-Door bookings. */
+export const DOOR_TO_DOOR_JOB_TYPES: JobType[] = [
+  "AIR_EXPORT",
+  "SEA_FCL_EXPORT",
+  "SEA_LCL_EXPORT",
+];
 
 /** Job types the user may list. `null` means unrestricted (no matrix set). */
 export function visibleJobTypes(

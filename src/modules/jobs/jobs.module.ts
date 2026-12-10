@@ -20,6 +20,7 @@ import {
   SeaKpiReportController,
 } from "./jobs-sea-scans.controller";
 import { JobsService } from "./jobs.service";
+import { D2dBookingService } from "./d2d-booking.service";
 import { JobDetailService } from "./job-detail.service";
 import { JobStatusCatalogService } from "./job-status-catalog.service";
 import { ContainerStatusCatalogService } from "./container-status-catalog.service";
@@ -147,6 +148,7 @@ import { JobReopenRequestService } from "./job-reopen-request.service";
     JobCreateDraftService,
     JobTrackingProfileService,
     JobReopenRequestService,
+    D2dBookingService,
   ],
   exports: [
     JobsService,

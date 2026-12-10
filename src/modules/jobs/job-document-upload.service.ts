@@ -65,13 +65,13 @@ export class JobDocumentUploadService {
     const job = await this.prisma.runWithTenant(tenantId, (tx) =>
       tx.job.findFirst({
         where: { id: jobId, tenant_id: tenantId, deleted_at: null },
-        select: { id: true, job_type: true },
+        select: { id: true, job_type: true, tags: true },
       }),
     );
     if (!job) throw new NotFoundException("Job not found.");
 
     if (!opts?.skip_allowlist) {
-      assertDocumentAllowedForJobType(job.job_type, documentType);
+      assertDocumentAllowedForJobType(job.job_type, documentType, job.tags);
     }
 
     const stored = await this.storage.saveBuffer(

@@ -47,6 +47,7 @@ import { JobsService } from "./jobs.service";
 import { JobsDashboardService } from "./jobs-dashboard.service";
 import { JobDetailService } from "./job-detail.service";
 import { JobReopenRequestService } from "./job-reopen-request.service";
+import { D2dBookingService } from "./d2d-booking.service";
 import {
   CreateJobReopenRequestDto,
   ListJobReopenRequestsQueryDto,
@@ -230,12 +231,17 @@ import {
 } from "./dto/week4-6-ops.dto";
 import {
   AttachJobShipmentsDto,
+  CancelJobDto,
   CancelProrateDto,
   CloseJobDto,
   CopyJobDto,
   JobShipmentsBodyDto,
   ProrateToShipmentsDto,
 } from "./dto/job-console.dto";
+import {
+  UpsertD2dAirDetailsDto,
+  UpsertD2dSeaDetailsDto,
+} from "./dto/d2d-booking.dto";
 import {
   CalculateCfsStorageDto,
   CreateDamageReportDto,
@@ -334,6 +340,7 @@ export class JobsController {
     private readonly createDrafts: JobCreateDraftService,
     private readonly trackingProfile: JobTrackingProfileService,
     private readonly reopenRequests: JobReopenRequestService,
+    private readonly d2dBookings: D2dBookingService,
   ) {}
 
   @Get("create-drafts")
@@ -2049,18 +2056,71 @@ export class JobsController {
 
   @Post(":id/cancel")
   @RequirePermissions(JOBS_PERMISSIONS.UPDATE)
-  @ApiOperation({ summary: "Cancel a job (status -> CANCELLED)" })
+  @ApiOperation({
+    summary: "Cancel a job (status -> CANCELLED)",
+    description: "Body requires reason (min 3 characters).",
+  })
   cancelJob(
     @CurrentUser("tenantId") tenantId: string,
     @CurrentUser("id") actorId: string,
     @CurrentUser("permissions") permissions: string[],
     @CurrentUser("role") role: string,
     @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: CancelJobDto,
   ) {
-    return this.service.cancelJob(tenantId, id, actorId, {
-      permissions,
-      role,
-    });
+    return this.service.cancelJob(
+      tenantId,
+      id,
+      actorId,
+      { permissions, role },
+      dto,
+    );
+  }
+
+  @Get(":id/d2d-air-details")
+  @RequirePermissions(JOBS_PERMISSIONS.VIEW)
+  @ApiOperation({ summary: "Get Door-to-Door air details for a job" })
+  getD2dAirDetails(
+    @CurrentUser("tenantId") tenantId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
+    return this.d2dBookings.getAirDetails(tenantId, id);
+  }
+
+  @Put(":id/d2d-air-details")
+  @RequirePermissions(JOBS_PERMISSIONS.UPDATE)
+  @ApiOperation({ summary: "Upsert Door-to-Door air details (+ packages)" })
+  putD2dAirDetails(
+    @CurrentUser("tenantId") tenantId: string,
+    @CurrentUser("id") actorId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: UpsertD2dAirDetailsDto,
+  ) {
+    return this.d2dBookings.putAirDetails(tenantId, id, dto, actorId);
+  }
+
+  @Get(":id/d2d-sea-details")
+  @RequirePermissions(JOBS_PERMISSIONS.VIEW)
+  @ApiOperation({ summary: "Get Door-to-Door sea details for a job" })
+  getD2dSeaDetails(
+    @CurrentUser("tenantId") tenantId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
+    return this.d2dBookings.getSeaDetails(tenantId, id);
+  }
+
+  @Put(":id/d2d-sea-details")
+  @RequirePermissions(JOBS_PERMISSIONS.UPDATE)
+  @ApiOperation({
+    summary: "Upsert Door-to-Door sea details (+ containers/packages)",
+  })
+  putD2dSeaDetails(
+    @CurrentUser("tenantId") tenantId: string,
+    @CurrentUser("id") actorId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: UpsertD2dSeaDetailsDto,
+  ) {
+    return this.d2dBookings.putSeaDetails(tenantId, id, dto, actorId);
   }
 
   @Delete(":id")

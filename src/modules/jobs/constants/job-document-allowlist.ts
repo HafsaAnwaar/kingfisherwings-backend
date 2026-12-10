@@ -232,15 +232,33 @@ export function isNvoccDocumentType(documentType: DocumentType): boolean {
   return NVOCC_DOCUMENTS.includes(documentType);
 }
 
+/** Extra typed docs for door_to_door jobs. MSDS → upload as OTHER until enum exists. */
+const D2D_EXTRA_DOCUMENTS: DocumentType[] = [
+  "COMMERCIAL_INVOICE",
+  "PACKING_LIST",
+  "VGM",
+  "CERTIFICATE_OF_ORIGIN",
+  "HAWB",
+  "HBL",
+  "MBL",
+  "OTHER",
+];
+
 export function assertDocumentAllowedForJobType(
   jobType: JobType,
   documentType: DocumentType,
+  tags?: string[] | null,
 ): void {
   if (documentType === "GRN" || documentType === "GDN") {
     return;
   }
-  const allowed = ALLOWLIST[jobType];
-  if (!allowed) {
+  const allowed = [...(ALLOWLIST[jobType] ?? [])];
+  if (tags?.includes("door_to_door")) {
+    for (const t of D2D_EXTRA_DOCUMENTS) {
+      if (!allowed.includes(t)) allowed.push(t);
+    }
+  }
+  if (!allowed.length) {
     throw new BadRequestException(
       `Document generation is not configured for job type ${jobType}.`,
     );
