@@ -374,8 +374,9 @@ export class PaymentProofsService {
           bank_account_id: input.bank_account_id,
           reference_number: proofErpReference(proof.id),
           narration:
+            proof.notes?.trim() ||
             `Payment proof${proof.reference_number ? ` ref ${proof.reference_number}` : ""} ` +
-            `for ${invoice.invoice_number}`,
+              `for ${invoice.invoice_number}`,
           allocations: allocate
             ? [{ invoice_id: invoice.id, amount: Number(allocate.toFixed(4)) }]
             : [],
