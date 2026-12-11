@@ -115,6 +115,7 @@ export class ArApService {
           currency_code: true,
           unallocated_amount: true,
           reference_number: true,
+          narration: true,
           direction: true,
         },
       });
