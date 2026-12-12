@@ -2138,9 +2138,6 @@ export class JobsService {
       const existing = await this.getOrThrow(tx, tenantId, id);
       this.assertDepartmentAccess(existing, access, "write");
 
-      if (existing.status === "COMPLETED") {
-        throw new BadRequestException(`Cannot edit a ${existing.status} job.`);
-      }
       assertJobMutable(existing.status);
 
       const {
@@ -4450,6 +4447,18 @@ export class JobsService {
           amount_base_currency: amountBase,
           tax_amount: taxAmount,
           updated_by: actorId,
+        },
+      });
+
+      await tx.jobChargeRevision.create({
+        data: {
+          tenant_id: tenantId,
+          job_id: jobId,
+          job_charge_id: chargeId,
+          action: "UPDATE",
+          before_json: existing as unknown as Prisma.InputJsonValue,
+          after_json: charge as unknown as Prisma.InputJsonValue,
+          actor_id: actorId,
         },
       });
 

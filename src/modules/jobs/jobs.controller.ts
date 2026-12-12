@@ -2706,6 +2706,27 @@ export class JobsController {
     return this.costing.listCharges(tenantId, id);
   }
 
+  @Get(":id/charges/history")
+  @RequirePermissions(JOBS_PERMISSIONS.VIEW)
+  @ApiOperation({ summary: "Job costing revision history (all lines)" })
+  chargeHistory(
+    @CurrentUser("tenantId") tenantId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
+    return this.costing.getHistory(tenantId, id);
+  }
+
+  @Get(":id/charges/:chargeId/history")
+  @RequirePermissions(JOBS_PERMISSIONS.VIEW)
+  @ApiOperation({ summary: "Costing revision history for one charge line" })
+  chargeLineHistory(
+    @CurrentUser("tenantId") tenantId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("chargeId", ParseUUIDPipe) chargeId: string,
+  ) {
+    return this.costing.getHistory(tenantId, id, chargeId);
+  }
+
   @Post(":id/charges")
   @RequirePermissions(JOBS_PERMISSIONS.UPDATE)
   @ApiOperation({
@@ -2732,27 +2753,6 @@ export class JobsController {
     @Body() dto: CompositeJobChargeDto,
   ) {
     return this.costing.addComposite(tenantId, id, dto, actorId);
-  }
-
-  @Get(":id/charges/history")
-  @RequirePermissions(JOBS_PERMISSIONS.VIEW)
-  @ApiOperation({ summary: "Job costing revision history (all lines)" })
-  chargeHistory(
-    @CurrentUser("tenantId") tenantId: string,
-    @Param("id", ParseUUIDPipe) id: string,
-  ) {
-    return this.costing.getHistory(tenantId, id);
-  }
-
-  @Get(":id/charges/:chargeId/history")
-  @RequirePermissions(JOBS_PERMISSIONS.VIEW)
-  @ApiOperation({ summary: "Costing revision history for one charge line" })
-  chargeLineHistory(
-    @CurrentUser("tenantId") tenantId: string,
-    @Param("id", ParseUUIDPipe) id: string,
-    @Param("chargeId", ParseUUIDPipe) chargeId: string,
-  ) {
-    return this.costing.getHistory(tenantId, id, chargeId);
   }
 
   @Patch(":id/charges/:chargeId/sale")
@@ -3174,6 +3174,33 @@ export class JobsController {
         notes: body.notes,
       },
       file,
+      actorId,
+    );
+  }
+
+  @Post(":id/charges/:chargeId/mark-unpaid")
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(JOBS_PERMISSIONS.UPDATE)
+  @ApiOperation({
+    summary:
+      "Mark job costing line unpaid — cancels linked RECEIPT/PAYMENT on the charge invoice",
+  })
+  markChargeUnpaid(
+    @CurrentUser("tenantId") tenantId: string,
+    @CurrentUser("id") actorId: string,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("chargeId", ParseUUIDPipe) chargeId: string,
+    @Body()
+    body: {
+      side?: "SALE" | "COST";
+      reason?: string;
+    },
+  ) {
+    return this.costing.markChargeUnpaid(
+      tenantId,
+      id,
+      chargeId,
+      { side: body?.side, reason: body?.reason },
       actorId,
     );
   }

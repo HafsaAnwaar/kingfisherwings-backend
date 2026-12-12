@@ -61,6 +61,8 @@ export async function collectEffectivePermissionCodes(
   }
 
   // Tenant admins always retain parties + vendor services (matrix cannot lock them out).
+  // AR/AP aging for can_see_* flags is enforced by GlAgingAccessGuard (side-specific),
+  // not by minting gl.view_aging into every purchase/cost JWT.
   const userRow = await tx.user.findFirst({
     where: { id: userId, tenant_id: tenantId },
     select: { role: true },

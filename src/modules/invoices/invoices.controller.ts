@@ -199,7 +199,9 @@ export class InvoicesController {
   @Delete(":id")
   @HttpCode(HttpStatus.NO_CONTENT)
   @RequirePermissions(INVOICES_PERMISSIONS.DELETE)
-  @ApiOperation({ summary: "Soft-delete a draft invoice" })
+  @ApiOperation({
+    summary: "Soft-delete a draft, cancelled, or void invoice",
+  })
   async remove(
     @CurrentUser("tenantId") tenantId: string,
     @CurrentUser("id") actorId: string,

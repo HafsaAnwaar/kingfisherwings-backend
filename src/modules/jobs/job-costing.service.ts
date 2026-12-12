@@ -15,6 +15,7 @@ import {
 import { PrismaService } from "../../prisma/prisma.service";
 import { InvoicesService } from "../invoices/invoices.service";
 import { PaymentProofsService } from "../invoices/payment-proofs/payment-proofs.service";
+import { PaymentsService } from "../gl/payments.service";
 import { VouchersService } from "../gl/vouchers.service";
 import {
   CompositeJobChargeDto,
@@ -41,6 +42,12 @@ export type CostingActorOpts = {
   permissions?: string[] | null;
 };
 
+type CostingSidePayment = {
+  payment_status: "UNPAID" | "PARTIALLY_PAID" | "PAID";
+  paid_amount: number;
+  outstanding_amount: number;
+};
+
 @Injectable()
 export class JobCostingService {
   constructor(
@@ -49,6 +56,7 @@ export class JobCostingService {
     private readonly vouchers: VouchersService,
     private readonly invoiceAttachments: InvoiceAttachmentService,
     private readonly paymentProofs: PaymentProofsService,
+    private readonly glPayments: PaymentsService,
   ) {}
 
   /**
@@ -200,6 +208,163 @@ export class JobCostingService {
     );
   }
 
+  /**
+   * Reverse mark-paid for a costing line: cancel linked RECEIPT/PAYMENT(s)
+   * on the charge's sale or cost invoice so the side returns to unpaid.
+   */
+  async markChargeUnpaid(
+    tenantId: string,
+    jobId: string,
+    chargeId: string,
+    body: { side?: "SALE" | "COST"; reason?: string },
+    actorId: string,
+  ) {
+    await this.assertJob(tenantId, jobId, true);
+    const charge = await this.prisma.runWithTenant(tenantId, (tx) =>
+      tx.jobCharge.findFirst({
+        where: {
+          id: chargeId,
+          job_id: jobId,
+          tenant_id: tenantId,
+          deleted_at: null,
+        },
+      }),
+    );
+    if (!charge) throw new NotFoundException("Job charge not found.");
+
+    const preferCost =
+      body.side === "COST" ||
+      (body.side !== "SALE" &&
+        charge.cost_amount != null &&
+        (charge.sale_amount == null || charge.is_cost));
+
+    const invoiceTypes = preferCost
+      ? (["PURCHASE_INVOICE"] as const)
+      : (["CUSTOMER_INVOICE", "DEBIT_NOTE"] as const);
+
+    const line = await this.prisma.runWithTenant(tenantId, (tx) =>
+      tx.invoiceLine.findFirst({
+        where: {
+          tenant_id: tenantId,
+          job_charge_id: chargeId,
+          deleted_at: null,
+          invoice: {
+            tenant_id: tenantId,
+            deleted_at: null,
+            invoice_type: { in: [...invoiceTypes] },
+            status: { notIn: ["CANCELLED", "VOID"] },
+          },
+        },
+        select: {
+          invoice_id: true,
+          invoice: {
+            select: {
+              id: true,
+              status: true,
+              amount_paid: true,
+              invoice_number: true,
+            },
+          },
+        },
+      }),
+    );
+    if (!line) {
+      throw new BadRequestException(
+        "No live invoice found for this charge side — nothing to mark unpaid.",
+      );
+    }
+    if (Number(line.invoice.amount_paid) <= 0.0001) {
+      return {
+        success: true,
+        data: {
+          invoice_id: line.invoice_id,
+          invoice_number: line.invoice.invoice_number,
+          already_unpaid: true,
+        },
+      };
+    }
+
+    const reason =
+      body.reason?.trim() ||
+      `Marked unpaid from job costing (${preferCost ? "COST" : "SALE"})`;
+
+    const proofs = await this.prisma.runWithTenant(tenantId, (tx) =>
+      tx.paymentProof.findMany({
+        where: {
+          tenant_id: tenantId,
+          invoice_id: line.invoice_id,
+          deleted_at: null,
+          linked_payment_id: { not: null },
+          status: { in: ["ACKNOWLEDGED", "SUBMITTED"] },
+        },
+        select: { id: true, linked_payment_id: true, status: true },
+      }),
+    );
+
+    const cancelledPaymentIds = new Set<string>();
+    for (const proof of proofs) {
+      if (!proof.linked_payment_id) continue;
+      if (cancelledPaymentIds.has(proof.linked_payment_id)) continue;
+      await this.glPayments.cancel(
+        tenantId,
+        proof.linked_payment_id,
+        actorId,
+      );
+      cancelledPaymentIds.add(proof.linked_payment_id);
+      await this.prisma.runWithTenant(tenantId, (tx) =>
+        tx.paymentProof.update({
+          where: { id: proof.id },
+          data: {
+            status: "REJECTED",
+            review_notes: reason,
+            reviewed_by: actorId,
+            reviewed_at: new Date(),
+            updated_by: actorId,
+          },
+        }),
+      );
+    }
+
+    if (cancelledPaymentIds.size === 0) {
+      const allocations = await this.prisma.runWithTenant(tenantId, (tx) =>
+        tx.paymentAllocation.findMany({
+          where: {
+            tenant_id: tenantId,
+            invoice_id: line.invoice_id,
+            deleted_at: null,
+            payment: {
+              tenant_id: tenantId,
+              deleted_at: null,
+              status: "POSTED",
+            },
+          },
+          select: { payment_id: true },
+        }),
+      );
+      for (const alloc of allocations) {
+        if (cancelledPaymentIds.has(alloc.payment_id)) continue;
+        await this.glPayments.cancel(tenantId, alloc.payment_id, actorId);
+        cancelledPaymentIds.add(alloc.payment_id);
+      }
+    }
+
+    if (cancelledPaymentIds.size === 0) {
+      throw new BadRequestException(
+        "Invoice shows amount paid but no cancellable payment was found.",
+      );
+    }
+
+    return {
+      success: true,
+      data: {
+        invoice_id: line.invoice_id,
+        invoice_number: line.invoice.invoice_number,
+        cancelled_payment_ids: [...cancelledPaymentIds],
+        reason,
+      },
+    };
+  }
+
   async getTab(
     tenantId: string,
     jobId: string,
@@ -248,8 +413,12 @@ export class JobCostingService {
     );
 
     const labels = await this.resolveCostingLabels(tenantId, charges);
+    const payMap = await this.loadChargeSidePayments(
+      tenantId,
+      charges.map((c) => c.id),
+    );
     const lines = charges.map((c) =>
-      this.mapGridLine(c, revMap.get(c.id) ?? 0, labels),
+      this.mapGridLine(c, revMap.get(c.id) ?? 0, labels, payMap.get(c.id)),
     );
     const parties_included = await this.buildPartiesIncluded(tenantId, charges);
     const payload = {
@@ -280,6 +449,8 @@ export class JobCostingService {
         job_profit_sheet: true,
         job_profit_sheet_custom_duty: true,
         costing_history: true,
+        mark_paid: true,
+        mark_unpaid: true,
       },
       path_hints: {
         composite_add: `/jobs/${jobId}/charges/composite`,
@@ -299,6 +470,8 @@ export class JobCostingService {
         pnl: `/jobs/${jobId}/pnl`,
         pnl_custom_duty: `/jobs/${jobId}/pnl/custom-duty`,
         history: `/jobs/${jobId}/charges/history`,
+        mark_paid: `/jobs/${jobId}/charges/{chargeId}/mark-paid`,
+        mark_unpaid: `/jobs/${jobId}/charges/{chargeId}/mark-unpaid`,
         prorate: `/jobs/${jobId}/prorate-to-shipments`,
         gpum: `/jobs/${jobId}/gpum`,
       },
@@ -334,10 +507,14 @@ export class JobCostingService {
       revCounts.map((r) => [r.job_charge_id, r._count._all]),
     );
     const labels = await this.resolveCostingLabels(tenantId, charges);
+    const payMap = await this.loadChargeSidePayments(
+      tenantId,
+      charges.map((c) => c.id),
+    );
     return {
       success: true,
       data: charges.map((c) =>
-        this.mapGridLine(c, revMap.get(c.id) ?? 0, labels),
+        this.mapGridLine(c, revMap.get(c.id) ?? 0, labels, payMap.get(c.id)),
       ),
     };
   }
@@ -1629,7 +1806,16 @@ export class JobCostingService {
   async getHistory(tenantId: string, jobId: string, chargeId?: string) {
     await this.assertJob(tenantId, jobId);
     const rows = await this.prisma.runWithTenant(tenantId, async (tx) => {
-      const revisions = await tx.jobChargeRevision.findMany({
+      const chargeIdsOnJob = chargeId
+        ? [chargeId]
+        : (
+            await tx.jobCharge.findMany({
+              where: { tenant_id: tenantId, job_id: jobId },
+              select: { id: true },
+            })
+          ).map((c) => c.id);
+
+      const byJob = await tx.jobChargeRevision.findMany({
         where: {
           tenant_id: tenantId,
           job_id: jobId,
@@ -1638,9 +1824,36 @@ export class JobCostingService {
         orderBy: { created_at: "desc" },
         take: 500,
       });
+
+      // Fallback: revisions keyed only by charge id (keeps history_count in sync).
+      const byCharge =
+        chargeIdsOnJob.length === 0
+          ? []
+          : await tx.jobChargeRevision.findMany({
+              where: {
+                tenant_id: tenantId,
+                job_charge_id: { in: chargeIdsOnJob },
+              },
+              orderBy: { created_at: "desc" },
+              take: 500,
+            });
+
+      const seen = new Set<string>();
+      const unique = [...byJob, ...byCharge]
+        .filter((r) => {
+          if (seen.has(r.id)) return false;
+          seen.add(r.id);
+          return true;
+        })
+        .sort(
+          (a, b) =>
+            new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+        )
+        .slice(0, 500);
+
       const actorIds = [
         ...new Set(
-          revisions.map((r) => r.actor_id).filter(Boolean) as string[],
+          unique.map((r) => r.actor_id).filter(Boolean) as string[],
         ),
       ];
       const users =
@@ -1666,15 +1879,22 @@ export class JobCostingService {
           },
         ]),
       );
-      return revisions.map((r) => ({
-        ...r,
+      return unique.map((r) => ({
+        id: r.id,
+        job_id: r.job_id,
+        job_charge_id: r.job_charge_id,
+        action: r.action,
+        before_json: r.before_json,
+        after_json: r.after_json,
+        actor_id: r.actor_id,
+        created_at: r.created_at,
         actor: r.actor_id ? (byId.get(r.actor_id) ?? null) : null,
         performed_by_name: r.actor_id
           ? (byId.get(r.actor_id)?.name ?? null)
           : null,
       }));
     });
-    return { success: true, data: rows };
+    return { success: true, data: rows, count: rows.length };
   }
 
   async getCustomDutyPnl(tenantId: string, jobId: string) {
@@ -2137,6 +2357,122 @@ export class JobCostingService {
     };
   }
 
+  private async loadChargeSidePayments(
+    tenantId: string,
+    chargeIds: string[],
+  ): Promise<
+    Map<
+      string,
+      {
+        sale?: CostingSidePayment;
+        cost?: CostingSidePayment;
+      }
+    >
+  > {
+    const out = new Map<
+      string,
+      { sale?: CostingSidePayment; cost?: CostingSidePayment }
+    >();
+    if (!chargeIds.length) return out;
+
+    const lines = await this.prisma.runWithTenant(tenantId, (tx) =>
+      tx.invoiceLine.findMany({
+        where: {
+          tenant_id: tenantId,
+          job_charge_id: { in: chargeIds },
+          deleted_at: null,
+          invoice: {
+            tenant_id: tenantId,
+            deleted_at: null,
+            status: { notIn: ["CANCELLED", "VOID"] },
+          },
+        },
+        select: {
+          job_charge_id: true,
+          amount: true,
+          tax_amount: true,
+          invoice: {
+            select: {
+              invoice_type: true,
+              status: true,
+              amount_paid: true,
+              balance_due: true,
+              total_amount: true,
+            },
+          },
+        },
+      }),
+    );
+
+    for (const line of lines) {
+      if (!line.job_charge_id) continue;
+      const lineAmount = Number(line.amount) + Number(line.tax_amount ?? 0);
+      const pay = this.sidePaymentFromInvoice(lineAmount, line.invoice);
+      const bucket = out.get(line.job_charge_id) ?? {};
+      if (line.invoice.invoice_type === "PURCHASE_INVOICE") {
+        bucket.cost = pay;
+      } else if (
+        line.invoice.invoice_type === "CUSTOMER_INVOICE" ||
+        line.invoice.invoice_type === "DEBIT_NOTE"
+      ) {
+        bucket.sale = pay;
+      }
+      out.set(line.job_charge_id, bucket);
+    }
+    return out;
+  }
+
+  private sidePaymentFromInvoice(
+    lineAmount: number,
+    inv: {
+      status: string;
+      amount_paid: unknown;
+      balance_due: unknown;
+      total_amount: unknown;
+    } | null,
+  ): CostingSidePayment {
+    const amount = Math.max(0, Number(lineAmount) || 0);
+    if (!inv || amount <= 0) {
+      return {
+        payment_status: "UNPAID",
+        paid_amount: 0,
+        outstanding_amount: amount,
+      };
+    }
+    const invTotal = Number(inv.total_amount) || 0;
+    const invPaid = Number(inv.amount_paid) || 0;
+    const invBalance = Number(inv.balance_due);
+    if (inv.status === "PAID" || invBalance <= 0.0001) {
+      return {
+        payment_status: "PAID",
+        paid_amount: amount,
+        outstanding_amount: 0,
+      };
+    }
+    const share = invTotal > 0 ? amount / invTotal : 1;
+    const paid = Math.min(amount, Math.max(0, invPaid * share));
+    const outstanding = Math.max(0, amount - paid);
+    if (paid <= 0.0001) {
+      return {
+        payment_status: "UNPAID",
+        paid_amount: 0,
+        outstanding_amount: amount,
+      };
+    }
+    if (outstanding <= 0.0001) {
+      return {
+        payment_status: "PAID",
+        paid_amount: amount,
+        outstanding_amount: 0,
+      };
+    }
+    return {
+      payment_status: "PARTIALLY_PAID",
+      paid_amount: Number(paid.toFixed(4)),
+      outstanding_amount: Number(outstanding.toFixed(4)),
+    };
+  }
+
   private mapGridLine(
     c: Prisma.JobChargeGetPayload<{
       include: {
@@ -2153,6 +2489,7 @@ export class JobCostingService {
         { id: string; code: string; description: string }
       >;
     },
+    sidePay?: { sale?: CostingSidePayment; cost?: CostingSidePayment },
   ) {
     const saleAtt = (c.attachments ?? []).filter(
       (a) => a.side === JobChargeAttachmentSide.SALE,
@@ -2167,6 +2504,14 @@ export class JobCostingService {
     const chargeCode = c.charge_code_id
       ? labels?.chargeCodes.get(c.charge_code_id)
       : undefined;
+    const saleAmount = c.sale_amount ?? (!c.is_cost ? c.amount : null);
+    const costAmount = c.cost_amount ?? (c.is_cost ? c.amount : null);
+    const salePay =
+      sidePay?.sale ??
+      this.sidePaymentFromInvoice(Number(saleAmount ?? 0), null);
+    const costPay =
+      sidePay?.cost ??
+      this.sidePaymentFromInvoice(Number(costAmount ?? 0), null);
     return {
       id: c.id,
       line_no: c.line_no,
@@ -2183,12 +2528,12 @@ export class JobCostingService {
         is_provisional: c.is_provisional,
         is_profit_share: c.is_profit_share,
       },
-      sale: c.sale_amount != null || !c.is_cost
+      sale: saleAmount != null || !c.is_cost
         ? {
             bill_to: billToId,
             bill_to_name: billTo?.name ?? null,
             bill_to_code: billTo?.code ?? null,
-            amount: c.sale_amount ?? (!c.is_cost ? c.amount : null),
+            amount: saleAmount,
             tax_amount: c.sale_tax_amount ?? (!c.is_cost ? c.tax_amount : null),
             dr_cr: c.sale_dr_cr,
             editable: c.sale_editable,
@@ -2200,14 +2545,17 @@ export class JobCostingService {
             attachments: saleAtt,
             voucher_no: c.sale_voucher?.voucher_number ?? null,
             gross_profit: c.gp_amount,
+            payment_status: salePay.payment_status,
+            paid_amount: salePay.paid_amount,
+            outstanding_amount: salePay.outstanding_amount,
           }
         : null,
-      cost: c.cost_amount != null || c.is_cost
+      cost: costAmount != null || c.is_cost
         ? {
             vendor: vendorId,
             vendor_name: vendor?.name ?? null,
             vendor_code: vendor?.code ?? null,
-            amount: c.cost_amount ?? (c.is_cost ? c.amount : null),
+            amount: costAmount,
             tax_amount: c.cost_tax_amount,
             dr_cr: c.cost_dr_cr,
             editable: c.cost_editable,
@@ -2221,6 +2569,9 @@ export class JobCostingService {
             remarks: c.cost_remarks,
             attachments: costAtt,
             voucher_no: c.cost_voucher?.voucher_number ?? null,
+            payment_status: costPay.payment_status,
+            paid_amount: costPay.paid_amount,
+            outstanding_amount: costPay.outstanding_amount,
           }
         : null,
       gp: c.gp_amount,

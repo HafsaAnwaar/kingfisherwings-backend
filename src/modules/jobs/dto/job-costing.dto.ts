@@ -437,6 +437,20 @@ export class JobCostingSaleSideResponseDto {
 
   @ApiPropertyOptional({ description: "Gross profit on this line when set" })
   gross_profit?: number | null;
+
+  @ApiPropertyOptional({
+    enum: ["UNPAID", "PARTIALLY_PAID", "PAID"],
+    description: "Derived from linked customer invoice payment state",
+  })
+  payment_status?: "UNPAID" | "PARTIALLY_PAID" | "PAID";
+
+  @ApiPropertyOptional({ description: "Attributed paid amount for this sale side" })
+  paid_amount?: number;
+
+  @ApiPropertyOptional({
+    description: "Attributed outstanding amount for this sale side",
+  })
+  outstanding_amount?: number;
 }
 
 /** OpenAPI response: cost side */
@@ -482,6 +496,20 @@ export class JobCostingCostSideResponseDto {
 
   @ApiPropertyOptional()
   voucher_no?: string | null;
+
+  @ApiPropertyOptional({
+    enum: ["UNPAID", "PARTIALLY_PAID", "PAID"],
+    description: "Derived from linked purchase invoice payment state",
+  })
+  payment_status?: "UNPAID" | "PARTIALLY_PAID" | "PAID";
+
+  @ApiPropertyOptional({ description: "Attributed paid amount for this cost side" })
+  paid_amount?: number;
+
+  @ApiPropertyOptional({
+    description: "Attributed outstanding amount for this cost side",
+  })
+  outstanding_amount?: number;
 }
 
 /** One costing grid row (Fresa charge + sale + cost) */

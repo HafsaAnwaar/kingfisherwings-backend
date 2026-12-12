@@ -64,6 +64,7 @@ import {
 } from "./dto/invoice.dto";
 
 const EDITABLE_STATUSES: InvoiceStatus[] = ["DRAFT"];
+const DELETABLE_STATUSES: InvoiceStatus[] = ["DRAFT", "CANCELLED", "VOID"];
 const PDF_DOWNLOADABLE_STATUSES: InvoiceStatus[] = [
   "DRAFT",
   "POSTED",
@@ -1698,7 +1699,7 @@ export class InvoicesService {
       role: actor?.role,
       permissions: actor?.permissions,
     });
-    this.assertEditable(invoice);
+    this.assertDeletable(invoice);
 
     await this.prisma.runWithTenant(tenantId, async (tx) => {
       const lines = await tx.invoiceLine.findMany({
@@ -2724,6 +2725,14 @@ export class InvoicesService {
   private assertEditable(invoice: Invoice & { lines?: unknown[] }) {
     if (!EDITABLE_STATUSES.includes(invoice.status)) {
       throw new BadRequestException("Only draft invoices can be modified.");
+    }
+  }
+
+  private assertDeletable(invoice: Invoice & { lines?: unknown[] }) {
+    if (!DELETABLE_STATUSES.includes(invoice.status)) {
+      throw new BadRequestException(
+        "Only draft, cancelled, or void invoices can be deleted.",
+      );
     }
   }
 

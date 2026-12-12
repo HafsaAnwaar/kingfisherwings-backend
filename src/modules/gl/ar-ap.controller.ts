@@ -20,6 +20,13 @@ import { AgingQueryDto } from "./dto/ar-ap.dto";
 import { PartyOpeningBalanceDto } from "./dto/opening-balance.dto";
 import { GlDocumentShareService } from "./gl-document-share.service";
 import { OpeningBalanceService } from "./opening-balance.service";
+import { RequireGlAgingAccess } from "./guards/gl-aging-access.decorator";
+import { GlAgingAccessGuard } from "./guards/gl-aging-access.guard";
+
+const AGING_AUTH_DOC =
+  "Authorized by gl.view_aging, Tenant Admin, can_see_ar_ap, or side-specific can_see_* flags " +
+  "(AP: can_see_purchase_invoices / can_see_cost; AR: can_see_sale_invoices / can_see_sales). " +
+  "Does not grant Chart of Accounts or voucher access.";
 
 @ApiTags("GL — AR / AP Aging")
 @ApiBearerAuth()
@@ -33,8 +40,12 @@ export class ArApController {
   ) {}
 
   @Get("ar/aging")
-  @RequirePermissions(GL_PERMISSIONS.VIEW_AGING)
-  @ApiOperation({ summary: "Accounts Receivable aging buckets (Ch.19.1)" })
+  @UseGuards(GlAgingAccessGuard)
+  @RequireGlAgingAccess("AR")
+  @ApiOperation({
+    summary: "Accounts Receivable aging buckets (Ch.19.1)",
+    description: AGING_AUTH_DOC,
+  })
   arAging(
     @CurrentUser("tenantId") tenantId: string,
     @Query() query: AgingQueryDto,
@@ -43,8 +54,12 @@ export class ArApController {
   }
 
   @Get("ap/aging")
-  @RequirePermissions(GL_PERMISSIONS.VIEW_AGING)
-  @ApiOperation({ summary: "Accounts Payable aging buckets (Ch.19.2)" })
+  @UseGuards(GlAgingAccessGuard)
+  @RequireGlAgingAccess("AP")
+  @ApiOperation({
+    summary: "Accounts Payable aging buckets (Ch.19.2)",
+    description: AGING_AUTH_DOC,
+  })
   apAging(
     @CurrentUser("tenantId") tenantId: string,
     @Query() query: AgingQueryDto,
@@ -53,10 +68,12 @@ export class ArApController {
   }
 
   @Get("ar/statement/:partyId")
-  @RequirePermissions(GL_PERMISSIONS.VIEW_AGING)
+  @UseGuards(GlAgingAccessGuard)
+  @RequireGlAgingAccess("AR")
   @ApiOperation({
     summary:
       "Party AR statement — invoices, receipts, plus job costing sale/cost amounts linked to this party (exact amounts; mark-paid via pending_job_charges[].mark_paid)",
+    description: AGING_AUTH_DOC,
   })
   arStatement(
     @CurrentUser("tenantId") tenantId: string,
@@ -67,9 +84,11 @@ export class ArApController {
   }
 
   @Post("ar/statement/:partyId/send-email")
-  @RequirePermissions(GL_PERMISSIONS.VIEW_AGING)
+  @UseGuards(GlAgingAccessGuard)
+  @RequireGlAgingAccess("AR")
   @ApiOperation({
     summary: "Email customer AR statement PDF to party / portal contacts",
+    description: AGING_AUTH_DOC,
   })
   sendArStatement(
     @CurrentUser("tenantId") tenantId: string,
@@ -82,10 +101,12 @@ export class ArApController {
   }
 
   @Get("ap/statement/:partyId")
-  @RequirePermissions(GL_PERMISSIONS.VIEW_AGING)
+  @UseGuards(GlAgingAccessGuard)
+  @RequireGlAgingAccess("AP")
   @ApiOperation({
     summary:
       "Party AP statement — purchase invoices, payments, plus job costing sale/cost amounts linked to this party (exact amounts)",
+    description: AGING_AUTH_DOC,
   })
   apStatement(
     @CurrentUser("tenantId") tenantId: string,
@@ -96,9 +117,11 @@ export class ArApController {
   }
 
   @Post("ap/statement/:partyId/send-email")
-  @RequirePermissions(GL_PERMISSIONS.VIEW_AGING)
+  @UseGuards(GlAgingAccessGuard)
+  @RequireGlAgingAccess("AP")
   @ApiOperation({
     summary: "Email vendor AP statement PDF to party / vendor contacts",
+    description: AGING_AUTH_DOC,
   })
   sendApStatement(
     @CurrentUser("tenantId") tenantId: string,
@@ -149,10 +172,12 @@ export class ArApController {
   }
 
   @Get("ar/open-items")
-  @RequirePermissions(GL_PERMISSIONS.VIEW_AGING)
+  @UseGuards(GlAgingAccessGuard)
+  @RequireGlAgingAccess("AR")
   @ApiOperation({
     summary:
       "Customer invoices with outstanding balance (amount paid vs pending)",
+    description: AGING_AUTH_DOC,
   })
   arOpenItems(
     @CurrentUser("tenantId") tenantId: string,
@@ -166,10 +191,12 @@ export class ArApController {
   }
 
   @Get("ap/open-items")
-  @RequirePermissions(GL_PERMISSIONS.VIEW_AGING)
+  @UseGuards(GlAgingAccessGuard)
+  @RequireGlAgingAccess("AP")
   @ApiOperation({
     summary:
       "Vendor purchase invoices with outstanding balance (tenant owes vs paid)",
+    description: AGING_AUTH_DOC,
   })
   apOpenItems(
     @CurrentUser("tenantId") tenantId: string,

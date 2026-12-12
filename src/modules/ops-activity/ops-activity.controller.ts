@@ -222,6 +222,25 @@ export class OpsActivityController {
     );
   }
 
+  @Delete(":entityType/:entityId/attachments/:attachmentId")
+  @ApiOperation({ summary: "Soft-delete a continuum attachment" })
+  removeAttachment(
+    @CurrentUser("tenantId") tenantId: string,
+    @CurrentUser("id") actorId: string,
+    @Param("entityType", new ParseEnumPipe(OpsEntityType))
+    entityType: OpsEntityType,
+    @Param("entityId", ParseUUIDPipe) entityId: string,
+    @Param("attachmentId", ParseUUIDPipe) attachmentId: string,
+  ) {
+    return this.service.deleteAttachment(
+      tenantId,
+      entityType,
+      entityId,
+      attachmentId,
+      actorId,
+    );
+  }
+
   @Get(":entityType/:entityId/references")
   listReferences(
     @CurrentUser("tenantId") tenantId: string,
@@ -246,6 +265,25 @@ export class OpsActivityController {
       entityType,
       entityId,
       dto,
+      actorId,
+    );
+  }
+
+  @Delete(":entityType/:entityId/references/:referenceId")
+  @ApiOperation({ summary: "Soft-delete a continuum reference" })
+  removeReference(
+    @CurrentUser("tenantId") tenantId: string,
+    @CurrentUser("id") actorId: string,
+    @Param("entityType", new ParseEnumPipe(OpsEntityType))
+    entityType: OpsEntityType,
+    @Param("entityId", ParseUUIDPipe) entityId: string,
+    @Param("referenceId", ParseUUIDPipe) referenceId: string,
+  ) {
+    return this.service.removeReference(
+      tenantId,
+      entityType,
+      entityId,
+      referenceId,
       actorId,
     );
   }
@@ -310,6 +348,25 @@ export class OpsActivityController {
     @Body() dto: CreateOpsLinkDto,
   ) {
     return this.service.addLink(tenantId, entityType, entityId, dto, actorId);
+  }
+
+  @Delete(":entityType/:entityId/links/:linkId")
+  @ApiOperation({ summary: "Soft-delete a continuum link" })
+  removeLink(
+    @CurrentUser("tenantId") tenantId: string,
+    @CurrentUser("id") actorId: string,
+    @Param("entityType", new ParseEnumPipe(OpsEntityType))
+    entityType: OpsEntityType,
+    @Param("entityId", ParseUUIDPipe) entityId: string,
+    @Param("linkId", ParseUUIDPipe) linkId: string,
+  ) {
+    return this.service.removeLink(
+      tenantId,
+      entityType,
+      entityId,
+      linkId,
+      actorId,
+    );
   }
 
   @Get(":entityType/:entityId/likes")

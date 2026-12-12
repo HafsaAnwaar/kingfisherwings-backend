@@ -544,6 +544,48 @@ export class OpsActivityService {
     };
   }
 
+  async deleteAttachment(
+    tenantId: string,
+    entityType: OpsEntityType,
+    entityId: string,
+    attachmentId: string,
+    actorId: string,
+  ) {
+    await this.assertEntityExists(tenantId, entityType, entityId);
+    const existing = await this.prisma.runWithTenant(tenantId, (tx) =>
+      tx.opsEntityAttachment.findFirst({
+        where: {
+          id: attachmentId,
+          tenant_id: tenantId,
+          entity_type: entityType,
+          entity_id: entityId,
+          deleted_at: null,
+        },
+      }),
+    );
+    if (!existing) throw new NotFoundException("Attachment not found.");
+
+    await this.prisma.runWithTenant(tenantId, (tx) =>
+      tx.opsEntityAttachment.update({
+        where: { id: attachmentId },
+        data: { deleted_at: new Date() },
+      }),
+    );
+    await this.writeHistory(
+      tenantId,
+      entityType,
+      entityId,
+      actorId,
+      "ATTACHMENT_DELETE",
+      {
+        attachment_id: attachmentId,
+        file_name: existing.file_name,
+        soft_delete: true,
+      },
+    );
+    return { success: true, message: "Attachment deleted." };
+  }
+
   async listReferences(
     tenantId: string,
     entityType: OpsEntityType,
@@ -589,6 +631,44 @@ export class OpsActivityService {
       reference_id: data.id,
     });
     return { success: true, data };
+  }
+
+  async removeReference(
+    tenantId: string,
+    entityType: OpsEntityType,
+    entityId: string,
+    referenceId: string,
+    actorId: string,
+  ) {
+    await this.assertEntityExists(tenantId, entityType, entityId);
+    const existing = await this.prisma.runWithTenant(tenantId, (tx) =>
+      tx.opsEntityReference.findFirst({
+        where: {
+          id: referenceId,
+          tenant_id: tenantId,
+          entity_type: entityType,
+          entity_id: entityId,
+          deleted_at: null,
+        },
+      }),
+    );
+    if (!existing) throw new NotFoundException("Reference not found.");
+
+    await this.prisma.runWithTenant(tenantId, (tx) =>
+      tx.opsEntityReference.update({
+        where: { id: referenceId },
+        data: { deleted_at: new Date() },
+      }),
+    );
+    await this.writeHistory(
+      tenantId,
+      entityType,
+      entityId,
+      actorId,
+      "REFERENCE_DELETE",
+      { reference_id: referenceId, soft_delete: true },
+    );
+    return { success: true, message: "Reference deleted." };
   }
 
   async listTags(
@@ -717,6 +797,44 @@ export class OpsActivityService {
       link_id: data.id,
     });
     return { success: true, data };
+  }
+
+  async removeLink(
+    tenantId: string,
+    entityType: OpsEntityType,
+    entityId: string,
+    linkId: string,
+    actorId: string,
+  ) {
+    await this.assertEntityExists(tenantId, entityType, entityId);
+    const existing = await this.prisma.runWithTenant(tenantId, (tx) =>
+      tx.opsEntityLink.findFirst({
+        where: {
+          id: linkId,
+          tenant_id: tenantId,
+          entity_type: entityType,
+          entity_id: entityId,
+          deleted_at: null,
+        },
+      }),
+    );
+    if (!existing) throw new NotFoundException("Link not found.");
+
+    await this.prisma.runWithTenant(tenantId, (tx) =>
+      tx.opsEntityLink.update({
+        where: { id: linkId },
+        data: { deleted_at: new Date() },
+      }),
+    );
+    await this.writeHistory(
+      tenantId,
+      entityType,
+      entityId,
+      actorId,
+      "LINK_DELETE",
+      { link_id: linkId, soft_delete: true },
+    );
+    return { success: true, message: "Link deleted." };
   }
 
   async listLikes(
