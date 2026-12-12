@@ -333,9 +333,6 @@ export class JobDetailService {
     permissions?: string[] | null,
   ) {
     const job = await this.loadJob(tenantId, id, permissions ?? undefined, role, actorId);
-    if (job.status === "COMPLETED") {
-      throw new BadRequestException(`Cannot edit a ${job.status} job.`);
-    }
     assertJobMutable(job.status);
     const limited = await this.resolveHandoffLimited(
       tenantId,
@@ -2467,10 +2464,9 @@ export class JobDetailService {
     const isAir = AIR_JOB_TYPES.includes(job.job_type);
     const isSea = SEA_JOB_TYPES.includes(job.job_type);
     const mawb = isAir ? await this.airMawbFields(tenantId, job) : null;
+    // COMPLETED / DELIVERED stay editable; only CLOSED / CANCELLED lock fields.
     const closed =
-      job.status === "COMPLETED" ||
-      job.status === "CLOSED" ||
-      job.status === "CANCELLED";
+      job.status === "CLOSED" || job.status === "CANCELLED";
     return this.labels.enrichOne(tenantId, {
       id: job.id,
       job_number: job.job_number,
@@ -2802,17 +2798,17 @@ export class JobDetailService {
     },
   ) {
     const lockedClosed = isJobClosed(job.status);
-    const closed =
-      job.status === "COMPLETED" ||
-      lockedClosed ||
-      job.status === "CANCELLED";
+    // COMPLETED / DELIVERED stay workable; only CLOSED / CANCELLED lock the envelope.
+    const closed = lockedClosed || job.status === "CANCELLED";
     const isAir = AIR_JOB_TYPES.includes(job.job_type);
     const isMaster = !job.parent_job_id;
     const canEditClosedDelivery =
       !!permissions?.includes(JOBS_PERMISSIONS.CLOSED_DELIVERY_EDIT);
     const isAdmin = isTenantAdminRole(role);
     const canRequestReopen =
-      (closed || job.status === "DELIVERED") &&
+      (closed ||
+        job.status === "COMPLETED" ||
+        job.status === "DELIVERED") &&
       !!permissions?.includes(JOBS_PERMISSIONS.UPDATE);
     const ediTypes = this.jobEdi.eligibleTypes(job.job_type, !isMaster);
     const editable = !closed;
@@ -2829,7 +2825,9 @@ export class JobDetailService {
       can_delete: editable,
       can_change_status: editable,
       /** Direct reopen — Tenant Admin only. Staff use can_request_reopen. */
-      can_reopen: isAdmin && (closed || job.status === "DELIVERED"),
+      can_reopen:
+        isAdmin &&
+        (closed || job.status === "COMPLETED" || job.status === "DELIVERED"),
       can_request_reopen: canRequestReopen && !isAdmin,
       can_approve_reopen: isAdmin && lockedClosed,
       can_reject_reopen: isAdmin && lockedClosed,

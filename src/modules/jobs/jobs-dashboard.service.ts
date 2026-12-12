@@ -161,6 +161,8 @@ export class JobsDashboardService {
           on_hold,
           delayed,
           delivered,
+          /** FE Delivered KPI → AP Payable (aging). */
+          payable: delivered,
           completed,
           cancelled,
           by_status: statusMap,
@@ -169,6 +171,10 @@ export class JobsDashboardService {
           ),
           created_in_period: createdInPeriod,
           visible_job_types: visibleJobTypesMeta,
+          path_hints: {
+            ap_aging: "/gl/ap/aging",
+            delivered_payable: "/gl/ap/aging",
+          },
         },
       };
     });

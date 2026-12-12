@@ -26,6 +26,7 @@ import { MisController } from "./mis.controller";
 import { MisService } from "./mis.service";
 import { SavedReportsController } from "./saved-reports.controller";
 import { SavedReportsService } from "./saved-reports.service";
+import { GlAgingAccessGuard } from "./guards/gl-aging-access.guard";
 
 @Module({
   imports: [
@@ -60,6 +61,7 @@ import { SavedReportsService } from "./saved-reports.service";
     MisService,
     SavedReportsService,
     GlDocumentShareService,
+    GlAgingAccessGuard,
   ],
   exports: [
     ChartOfAccountsService,
