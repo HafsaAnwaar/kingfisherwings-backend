@@ -16,16 +16,16 @@ import {
 } from "./gl-aging-access.decorator";
 
 /**
- * Authorizes GL AR/AP aging, open-items, and statement reads.
+ * Authorizes GL AR/AP aging, open-items, statements, and party opening-balance.
  *
  * Allows when any of:
- * - JWT has `gl.view_aging` (both sides)
+ * - JWT has `gl.view_aging` or `gl.post` (both sides)
  * - Tenant Admin (both sides)
  * - `can_see_ar_ap` (both sides)
  * - AP: `can_see_purchase_invoices` or `can_see_cost`
  * - AR: `can_see_sale_invoices` or `can_see_sales`
  *
- * Does not grant COA / voucher permissions.
+ * Does not grant COA / voucher / manage_coa permissions.
  */
 @Injectable()
 export class GlAgingAccessGuard implements CanActivate {
@@ -52,7 +52,10 @@ export class GlAgingAccessGuard implements CanActivate {
     }
 
     const perms = new Set(user.permissions ?? []);
-    if (perms.has(GL_PERMISSIONS.VIEW_AGING)) {
+    if (
+      perms.has(GL_PERMISSIONS.VIEW_AGING) ||
+      perms.has(GL_PERMISSIONS.POST)
+    ) {
       return true;
     }
 
@@ -75,7 +78,7 @@ export class GlAgingAccessGuard implements CanActivate {
     );
 
     if (!flags) {
-      throw new ForbiddenException("User not found for aging access check.");
+      throw new ForbiddenException("User not found for AR/AP access check.");
     }
 
     if (flags.role === UserRole.TENANT_ADMIN || flags.can_see_ar_ap) {
@@ -87,7 +90,7 @@ export class GlAgingAccessGuard implements CanActivate {
         return true;
       }
       throw new ForbiddenException(
-        "Missing AP aging access. Need gl.view_aging, can_see_ar_ap, can_see_purchase_invoices, or can_see_cost.",
+        "Missing AP access. Need gl.view_aging or gl.post, can_see_ar_ap, can_see_purchase_invoices, or can_see_cost.",
       );
     }
 
@@ -96,7 +99,7 @@ export class GlAgingAccessGuard implements CanActivate {
       return true;
     }
     throw new ForbiddenException(
-      "Missing AR aging access. Need gl.view_aging, can_see_ar_ap, can_see_sale_invoices, or can_see_sales.",
+      "Missing AR access. Need gl.view_aging or gl.post, can_see_ar_ap, can_see_sale_invoices, or can_see_sales.",
     );
   }
 }
