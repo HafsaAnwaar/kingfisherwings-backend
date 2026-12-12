@@ -11,10 +11,8 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { RolesGuard } from "../users/guards/roles.guard";
 import { PermissionsGuard } from "../users/guards/permissions.guard";
-import { RequirePermissions } from "../users/decorators/permissions.decorator";
 import { CurrentUser } from "../users/decorators/current-user.decorator";
 import { DocumentShareEmailDto } from "../../shared/email/dto/document-share-email.dto";
-import { GL_PERMISSIONS } from "./constants/gl-permission.constants";
 import { ArApService } from "./ar-ap.service";
 import { AgingQueryDto } from "./dto/ar-ap.dto";
 import { PartyOpeningBalanceDto } from "./dto/opening-balance.dto";
@@ -24,9 +22,14 @@ import { RequireGlAgingAccess } from "./guards/gl-aging-access.decorator";
 import { GlAgingAccessGuard } from "./guards/gl-aging-access.guard";
 
 const AGING_AUTH_DOC =
-  "Authorized by gl.view_aging, Tenant Admin, can_see_ar_ap, or side-specific can_see_* flags " +
+  "Authorized by gl.view_aging or gl.post, Tenant Admin, can_see_ar_ap, or side-specific can_see_* flags " +
   "(AP: can_see_purchase_invoices / can_see_cost; AR: can_see_sale_invoices / can_see_sales). " +
   "Does not grant Chart of Accounts or voucher access.";
+
+const OPENING_BALANCE_AUTH_DOC =
+  "Authorized by gl.post or gl.view_aging, Tenant Admin, can_see_ar_ap, or side-specific can_see_* flags " +
+  "(AP: can_see_purchase_invoices / can_see_cost; AR: can_see_sale_invoices / can_see_sales). " +
+  "Does not require gl.manage_coa.";
 
 @ApiTags("GL — AR / AP Aging")
 @ApiBearerAuth()
@@ -134,10 +137,12 @@ export class ArApController {
   }
 
   @Post("ar/opening-balance")
-  @RequirePermissions(GL_PERMISSIONS.POST)
+  @UseGuards(GlAgingAccessGuard)
+  @RequireGlAgingAccess("AR")
   @ApiOperation({
     summary:
       "Party AR opening balance — optional manual CUSTOMER_INVOICE + GL link",
+    description: OPENING_BALANCE_AUTH_DOC,
   })
   arOpeningBalance(
     @CurrentUser("tenantId") tenantId: string,
@@ -153,10 +158,12 @@ export class ArApController {
   }
 
   @Post("ap/opening-balance")
-  @RequirePermissions(GL_PERMISSIONS.POST)
+  @UseGuards(GlAgingAccessGuard)
+  @RequireGlAgingAccess("AP")
   @ApiOperation({
     summary:
       "Party AP opening balance — optional manual PURCHASE_INVOICE + GL link",
+    description: OPENING_BALANCE_AUTH_DOC,
   })
   apOpeningBalance(
     @CurrentUser("tenantId") tenantId: string,
