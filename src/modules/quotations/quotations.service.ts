@@ -88,7 +88,7 @@ const JOB_TYPE_CODE: Record<JobType, string> = {
   CUSTOMS_CLEARANCE: "CC",
   NVOCC_EXPORT: "NE",
   NVOCC_IMPORT: "NI",
-  SERVICE_JOB: "SJ",
+  SERVICE_JOB: "SRV",
   WAREHOUSE: "WH",
 };
 
@@ -2897,7 +2897,10 @@ export class QuotationsService {
           job_number: jobNumber,
           tracking_token: mintTrackingToken(),
           job_type: quotation.job_type,
-          status: "BOOKING_CONFIRMED",
+          status:
+            quotation.job_type === "SERVICE_JOB" ? "OPEN" : "BOOKING_CONFIRMED",
+          status_code:
+            quotation.job_type === "SERVICE_JOB" ? "OPEN" : "BOOKING_CONFIRMED",
           created_from_quote_id: id,
           company_id: quotation.company_id,
           branch_id: quotation.branch_id,

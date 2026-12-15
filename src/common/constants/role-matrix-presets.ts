@@ -93,6 +93,8 @@ export function getRoleMatrixPreset(role: UserRole): RoleMatrixGrant[] {
     case UserRole.OPERATIONS_MANAGER:
     case UserRole.OPERATIONS_EXECUTIVE:
       setAccess(grants, "operations", "*", "write");
+      // Explicit Service Job ACL (also covered by operations.* write).
+      setAccess(grants, "operations", "service_job", "write");
       setAccess(grants, "parties", "module", "read");
       setAccess(grants, "sales", "quotations", "read");
       setAccess(grants, "masters", "*", "read");

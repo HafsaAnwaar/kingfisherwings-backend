@@ -57,7 +57,7 @@ const JOB_TYPE_CODE: Record<JobType, string> = {
   CUSTOMS_CLEARANCE: "CC",
   NVOCC_EXPORT: "NE",
   NVOCC_IMPORT: "NI",
-  SERVICE_JOB: "SJ",
+  SERVICE_JOB: "SRV",
   WAREHOUSE: "WH",
 };
 

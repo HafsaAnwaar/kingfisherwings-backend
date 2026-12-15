@@ -304,6 +304,15 @@ export class CompositeJobChargeDto {
   @IsOptional()
   @IsBoolean()
   is_provisional?: boolean;
+
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      "Pass-through / reimbursable (duty, port charges). Split from service fees in P&L.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  is_reimbursable?: boolean;
 }
 
 export class GetJobChargesFromShipmentDto {
@@ -398,6 +407,11 @@ export class JobCostingChargeSectionResponseDto {
 
   @ApiPropertyOptional()
   is_profit_share?: boolean;
+
+  @ApiPropertyOptional({
+    description: "Pass-through / reimbursable charge line",
+  })
+  is_reimbursable?: boolean;
 }
 
 /** OpenAPI response: sale side */

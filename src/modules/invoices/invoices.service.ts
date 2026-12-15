@@ -1979,6 +1979,25 @@ export class InvoicesService {
         }
       }
 
+      if (
+        (invoice.invoice_type === "CUSTOMER_INVOICE" ||
+          invoice.invoice_type === "DEBIT_NOTE") &&
+        invoice.job_id
+      ) {
+        await tx.job.updateMany({
+          where: {
+            id: invoice.job_id,
+            tenant_id: tenantId,
+            deleted_at: null,
+            billed_at: null,
+          },
+          data: {
+            billed_at: new Date(),
+            updated_by: actorId,
+          },
+        });
+      }
+
       return updated;
     });
 

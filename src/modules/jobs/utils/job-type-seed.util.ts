@@ -372,6 +372,22 @@ async function seedJobTypeExtrasInner(
         updated_by: actorId,
       },
     });
+  } else if (jobType === "SERVICE_JOB") {
+    const existing = await tx.jobServiceDetail.findUnique({
+      where: { job_id: jobId },
+      select: { job_id: true },
+    });
+    if (!existing) {
+      await tx.jobServiceDetail.create({
+        data: {
+          tenant_id: tenantId,
+          job_id: jobId,
+          payload: {},
+          created_by: actorId,
+          updated_by: actorId,
+        },
+      });
+    }
   } else if (
     jobType === "AIR_EXPORT" ||
     jobType === "AIR_IMPORT" ||
