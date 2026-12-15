@@ -23,6 +23,7 @@ import {
   UpsertD2dAirDetailsDto,
   UpsertD2dSeaDetailsDto,
 } from "./d2d-booking.dto";
+import { ServiceJobDetailsDto } from "./service-job-details.dto";
 
 const CREATE_JOB_TYPE_VALUES = [
   ...Object.values(JobType),
@@ -33,7 +34,8 @@ const CREATE_JOB_TYPE_VALUES = [
 export class CreateJobDto {
   @ApiProperty({
     description:
-      "Core JobType, or FE aliases DOOR_TO_DOOR_AIR / DOOR_TO_DOOR_SEA (mapped to AIR_EXPORT / SEA_*_EXPORT).",
+      "Core JobType, or FE aliases DOOR_TO_DOOR_AIR / DOOR_TO_DOOR_SEA (mapped to AIR_EXPORT / SEA_*_EXPORT). " +
+      "SERVICE_JOB does not require ports, ETD/ETA, or containers.",
   })
   @IsIn(CREATE_JOB_TYPE_VALUES)
   job_type!: JobType | "DOOR_TO_DOOR_AIR" | "DOOR_TO_DOOR_SEA";
@@ -210,6 +212,24 @@ export class CreateJobDto {
   @IsString()
   customer_remarks?: string;
 
+  @ApiPropertyOptional({
+    description: "Customer PO / booking reference number (esp. SERVICE_JOB).",
+    maxLength: 100,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  client_reference_no?: string;
+
+  @ApiPropertyOptional({
+    description: "Reference type e.g. PO_NUMBER",
+    maxLength: 40,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  client_reference_type?: string;
+
   @ApiPropertyOptional({ type: [String] })
   @IsOptional()
   @IsArray()
@@ -276,6 +296,16 @@ export class CreateJobDto {
   @ValidateNested()
   @Type(() => UpsertD2dSeaDetailsDto)
   d2d_sea_details?: UpsertD2dSeaDetailsDto;
+
+  @ApiPropertyOptional({
+    type: () => ServiceJobDetailsDto,
+    description:
+      "Nested SERVICE_JOB operational details (category + cargo helpers). Ports/ETD not required.",
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ServiceJobDetailsDto)
+  service_job_details?: ServiceJobDetailsDto;
 }
 
 export class UpdateJobDto extends PartialType(CreateJobDto) {}

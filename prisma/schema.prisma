@@ -2774,6 +2774,11 @@ model Job {
   dg_class          String?   @db.VarChar(20)
   notes             String?   @db.Text
   customer_remarks  String?   @db.Text
+  /// Customer PO / booking reference (esp. SERVICE_JOB).
+  client_reference_no   String?   @db.VarChar(100)
+  client_reference_type String?   @db.VarChar(40)
+  /// Set when a sale invoice is posted for this job (SERVICE_JOB “Billed”).
+  billed_at         DateTime? @db.Timestamptz
   tags              String[]  @db.Text
   etd               DateTime? @db.Date
   eta               DateTime? @db.Date
@@ -2840,6 +2845,9 @@ model Job {
   road_freight_details RoadFreightJobDetail?
   courier_details  CourierJobDetail?
   customs_clearance_details JobCustomsClearanceDetail?
+  service_job_details       JobServiceDetail?
+  /// Freight jobs that link this job as SERVICE_JOB parent (rare reverse lookup).
+  service_job_links         JobServiceDetail[] @relation("ServiceJobLinkedFreight")
   sea_fcl_booking_form      SeaFclBookingForm?
   sea_lcl_booking_form      SeaLclBookingForm?
   land_booking_form         LandBookingForm?
@@ -3630,6 +3638,34 @@ model CourierJobDetail {
   @@index([tenant_id, tracking_number])
   @@index([tenant_id, barcode_value])
   @@map("courier_job_details")
+}
+
+/// Standalone Service Job detail (JobType.SERVICE_JOB) — category-driven local services.
+model JobServiceDetail {
+  id                     String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id              String    @db.Uuid
+  job_id                 String    @unique @db.Uuid
+  /// CUSTOMS_CLEARANCE_ONLY | LOCAL_TRANSPORT_HAULAGE | WAREHOUSING_VAS | DOCUMENTATION_INSPECTION_FUMIGATION
+  service_category       String?   @db.VarChar(60)
+  job_date               DateTime? @db.Date
+  linked_freight_job_id  String?   @db.Uuid
+  /// CARTONS | PALLETS | CONTAINERS | LOOSE
+  package_type           String?   @db.VarChar(30)
+  /// Category-specific fields (customs / haulage / warehouse / docs).
+  payload                Json?
+  created_at             DateTime  @default(now()) @db.Timestamptz
+  updated_at             DateTime  @updatedAt @db.Timestamptz
+  created_by             String?   @db.Uuid
+  updated_by             String?   @db.Uuid
+  deleted_at             DateTime? @db.Timestamptz
+
+  job                  Job  @relation(fields: [job_id], references: [id], onDelete: Cascade)
+  linked_freight_job   Job? @relation("ServiceJobLinkedFreight", fields: [linked_freight_job_id], references: [id], onDelete: SetNull)
+
+  @@index([tenant_id])
+  @@index([tenant_id, service_category])
+  @@index([tenant_id, linked_freight_job_id])
+  @@map("job_service_details")
 }
 
 /// Standalone Customs Clearance job detail (JobType.CUSTOMS_CLEARANCE).
@@ -4470,6 +4506,8 @@ model JobCharge {
   is_cost              Boolean   @default(false)
   /// Provisional cost/sales — estimated only; excluded from confirmed P&L until confirmed.
   is_provisional       Boolean   @default(false)
+  /// Pass-through / reimbursable (duty, port charges) — split in P&L from service fees.
+  is_reimbursable      Boolean   @default(false)
   party_id             String?   @db.Uuid
   is_invoiced          Boolean   @default(false)
 

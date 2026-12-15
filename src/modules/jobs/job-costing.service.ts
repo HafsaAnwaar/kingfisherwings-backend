@@ -607,6 +607,7 @@ export class JobCostingService {
           tax_amount: Number(sale?.tax_amount ?? 0),
           is_cost: isCostOnly,
           is_provisional: dto.is_provisional ?? false,
+          is_reimbursable: dto.is_reimbursable ?? false,
           is_billable: hasSale,
           party_id: hasSale ? sale?.bill_to : cost?.vendor,
           line_no: lineNo,
@@ -627,6 +628,25 @@ export class JobCostingService {
 
       await this.writeRevision(tx, tenantId, jobId, created.id, "CREATE", null, created, actorId);
       await this.recalculateTotals(tx, tenantId, jobId);
+
+      // SERVICE_JOB: first cost party → OPEN → IN_PROGRESS (idempotent).
+      if (hasCost && cost?.vendor) {
+        await tx.job.updateMany({
+          where: {
+            id: jobId,
+            tenant_id: tenantId,
+            job_type: "SERVICE_JOB",
+            status: "OPEN",
+            deleted_at: null,
+          },
+          data: {
+            status: "IN_PROGRESS",
+            status_code: "IN_PROGRESS",
+            updated_by: actorId,
+          },
+        });
+      }
+
       return created;
     });
 
@@ -2527,6 +2547,7 @@ export class JobCostingService {
         ofd_type: c.ofd_type,
         is_provisional: c.is_provisional,
         is_profit_share: c.is_profit_share,
+        is_reimbursable: c.is_reimbursable,
       },
       sale: saleAmount != null || !c.is_cost
         ? {

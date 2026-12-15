@@ -76,6 +76,11 @@ export class QuotationBookingFormService {
   ) {}
 
   kindForJobType(jobType: JobType): FormKind {
+    if (jobType === "SERVICE_JOB") {
+      throw new BadRequestException(
+        "SERVICE_JOB does not use a freight booking form (kind=none).",
+      );
+    }
     const kind = JOB_TYPE_TO_KIND[jobType];
     if (!kind) {
       throw new BadRequestException(
@@ -91,6 +96,21 @@ export class QuotationBookingFormService {
     audience: BookingFormAudience,
   ) {
     const quote = await this.loadQuote(tenantId, quotationId);
+    if (quote.job_type === "SERVICE_JOB") {
+      return {
+        quotation_id: quotationId,
+        job_id: quote.converted_job_id,
+        job_type: quote.job_type,
+        kind: "none" as const,
+        submitted: true,
+        form: null,
+        message:
+          "SERVICE_JOB uses service_job_details on the job — no freight booking form.",
+        path_hints: {
+          booking_form: null,
+        },
+      };
+    }
     const kind = this.kindForJobType(quote.job_type);
 
     if (audience === "staff" && !quote.booking_form_is_complete) {
@@ -137,6 +157,11 @@ export class QuotationBookingFormService {
     audience: BookingFormAudience,
   ) {
     const quote = await this.loadQuote(tenantId, quotationId);
+    if (quote.job_type === "SERVICE_JOB") {
+      throw new BadRequestException(
+        "SERVICE_JOB quotations do not use a freight booking form.",
+      );
+    }
     this.assertEditable(quote, audience);
     const kind = this.kindForJobType(quote.job_type);
     const current = this.asPayload(quote.booking_form_payload);
@@ -170,6 +195,11 @@ export class QuotationBookingFormService {
     dto?: Record<string, unknown>,
   ) {
     const quote = await this.loadQuote(tenantId, quotationId);
+    if (quote.job_type === "SERVICE_JOB") {
+      throw new BadRequestException(
+        "SERVICE_JOB quotations do not use a freight booking form.",
+      );
+    }
     this.assertEditable(quote, audience);
     const kind = this.kindForJobType(quote.job_type);
     const current = this.asPayload(quote.booking_form_payload);
@@ -307,6 +337,7 @@ export class QuotationBookingFormService {
     actorId?: string,
   ) {
     const quote = await this.loadQuote(tenantId, quotationId);
+    if (quote.job_type === "SERVICE_JOB") return null;
     const payload = this.asPayload(quote.booking_form_payload);
     if (!Object.keys(payload).length) return null;
 
@@ -403,6 +434,9 @@ export class QuotationBookingFormService {
     quotationId: string,
   ): Promise<{ complete: boolean; formKind: string }> {
     const quote = await this.loadQuote(tenantId, quotationId);
+    if (quote.job_type === "SERVICE_JOB") {
+      return { complete: true, formKind: "none" };
+    }
     return {
       complete: quote.booking_form_is_complete,
       formKind: quote.booking_form_kind ?? this.kindForJobType(quote.job_type),

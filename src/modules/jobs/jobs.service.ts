@@ -46,6 +46,8 @@ import {
 import {
   assertJobMutable,
   assertJobNotClosed,
+  assertServiceJobOpsEditable,
+  isTenantAdminRole,
   isTransportHandoffOnly,
 } from "./utils/job-mutability.util";
 import {
@@ -67,6 +69,10 @@ import {
 } from "./d2d-booking.service";
 
 import { CreateJobDto, UpdateJobDto } from "./dto/job.dto";
+import {
+  flattenServiceJobDetails,
+  splitServiceJobDetails,
+} from "./dto/service-job-details.dto";
 import {
   AttachJobShipmentsDto,
   CancelProrateDto,
@@ -144,7 +150,7 @@ const JOB_TYPE_CODE: Record<JobType, string> = {
   CUSTOMS_CLEARANCE: "CC",
   NVOCC_EXPORT: "NE",
   NVOCC_IMPORT: "NI",
-  SERVICE_JOB: "SJ",
+  SERVICE_JOB: "SRV",
   WAREHOUSE: "WH",
 };
 
@@ -303,11 +309,20 @@ export class JobsService {
       const defaultScope = defaultServiceScopeForJobType(d2d.jobType);
       const etdDate = dto.etd ? new Date(dto.etd) : undefined;
       const etaDate = dto.eta ? new Date(dto.eta) : undefined;
-      const jobDate = await this.jobDates.resolveForJob(tenantId, {
-        job_type: d2d.jobType,
-        etd: etdDate ?? parentJob?.etd ?? undefined,
-        eta: etaDate ?? parentJob?.eta ?? undefined,
-      });
+      const detailJobDate = dto.service_job_details?.job_date
+        ? new Date(dto.service_job_details.job_date)
+        : undefined;
+      const jobDate =
+        d2d.jobType === "SERVICE_JOB" && detailJobDate
+          ? detailJobDate
+          : await this.jobDates.resolveForJob(tenantId, {
+              job_type: d2d.jobType,
+              etd: etdDate ?? parentJob?.etd ?? undefined,
+              eta: etaDate ?? parentJob?.eta ?? undefined,
+            });
+
+      const initialStatus =
+        d2d.jobType === "SERVICE_JOB" ? "OPEN" : "BOOKING_CONFIRMED";
 
       const inheritFromMaster = !!parentJob;
       const job = await tx.job.create({
@@ -320,8 +335,8 @@ export class JobsService {
           tracking_token: mintTrackingToken(),
           barcode_value: barcodeValue,
           job_type: d2d.jobType,
-          status: "BOOKING_CONFIRMED",
-          status_code: "BOOKING_CONFIRMED",
+          status: initialStatus,
+          status_code: initialStatus,
           job_date: jobDate,
           branch_id: inheritFromMaster
             ? (parentJob!.branch_id ?? dto.branch_id)
@@ -358,6 +373,8 @@ export class JobsService {
           dg_class: dto.dg_class,
           notes: dto.notes,
           customer_remarks: dto.customer_remarks,
+          client_reference_no: dto.client_reference_no,
+          client_reference_type: dto.client_reference_type,
           tags: d2d.tags,
           etd: inheritFromMaster ? (parentJob!.etd ?? etdDate) : etdDate,
           eta: inheritFromMaster ? (parentJob!.eta ?? etaDate) : etaDate,
@@ -393,6 +410,23 @@ export class JobsService {
       );
 
       await seedJobTypeExtras(tx, tenantId, job.id, d2d.jobType, actorId);
+
+      if (d2d.jobType === "SERVICE_JOB" && dto.service_job_details) {
+        await this.upsertServiceJobDetailsTx(
+          tx,
+          tenantId,
+          job.id,
+          dto.service_job_details,
+          actorId,
+        );
+        await this.maybeAdvanceServiceJobInProgress(
+          tx,
+          tenantId,
+          job.id,
+          dto.service_job_details,
+          actorId,
+        );
+      }
 
       if (d2d.isD2d && d2d.mode) {
         await this.d2dBookings.seedFromCreateTx(
@@ -1294,6 +1328,15 @@ export class JobsService {
         });
       }
 
+      if (query.service_category) {
+        andFilters.push({
+          service_job_details: {
+            deleted_at: null,
+            service_category: query.service_category,
+          },
+        });
+      }
+
       if (andFilters.length) {
         where.AND = andFilters;
       }
@@ -1304,13 +1347,44 @@ export class JobsService {
           skip: (query.page - 1) * query.limit,
           take: query.limit,
           orderBy: { created_at: query.order },
+          include: {
+            service_job_details: {
+              where: { deleted_at: null },
+              select: {
+                service_category: true,
+                job_date: true,
+                package_type: true,
+              },
+            },
+          },
         }),
         tx.job.count({ where }),
       ]);
 
+      const enriched = await this.masterLabels.enrichRows(tenantId, data, tx);
+      const withServiceSummary = enriched.map((row: Record<string, unknown>) => {
+        const det = row.service_job_details as
+          | {
+              service_category?: string | null;
+              job_date?: Date | null;
+              package_type?: string | null;
+            }
+          | null
+          | undefined;
+        if (!det) return row;
+        return {
+          ...row,
+          service_job_details: {
+            service_category: det.service_category ?? null,
+            job_date: det.job_date ?? null,
+            package_type: det.package_type ?? null,
+          },
+        };
+      });
+
       return {
         success: true,
-        data: await this.masterLabels.enrichRows(tenantId, data, tx),
+        data: withServiceSummary,
         meta: {
           page: query.page,
           limit: query.limit,
@@ -1488,6 +1562,7 @@ export class JobsService {
           courier_booking_form: { include: { parties: true } },
           customs_clearance_booking_form: { include: { parties: true } },
           warehouse_booking_form: { include: { parties: true } },
+          service_job_details: true,
           customs_clearance_details: {
             include: {
               cargo_lines: {
@@ -2009,6 +2084,7 @@ export class JobsService {
           amount_base: amount * ex,
           party_id: c.sale_party_id ?? c.party_id,
           is_provisional: c.is_provisional,
+          is_reimbursable: c.is_reimbursable,
         };
       };
       const toCostLine = (c: (typeof charges)[number]) => {
@@ -2028,6 +2104,7 @@ export class JobsService {
           amount_base: amount * ex,
           party_id: c.cost_party_id ?? c.party_id,
           is_provisional: c.is_provisional,
+          is_reimbursable: c.is_reimbursable,
         };
       };
 
@@ -2056,6 +2133,15 @@ export class JobsService {
       const provRev = sumBase(provisionalRevenue);
       const provCost = sumBase(provisionalCost);
 
+      const reimbursableRevenue = sumBase(
+        revenueLines.filter((r) => r.is_reimbursable),
+      );
+      const reimbursableCost = sumBase(
+        costLines.filter((r) => r.is_reimbursable),
+      );
+      const serviceFeeRevenue = revenueTotal - reimbursableRevenue;
+      const serviceFeeCost = costTotal - reimbursableCost;
+
       // Keep job totals in sync when P&L is opened (demo / ops convenience).
       if (
         Math.abs(Number(job.revenue_total) - revenueTotal) > 0.01 ||
@@ -2080,6 +2166,10 @@ export class JobsService {
         cost_total: costTotal,
         gp_amount: gpAmount,
         gp_percent: revenueTotal > 0 ? (gpAmount / revenueTotal) * 100 : 0,
+        reimbursable_revenue: reimbursableRevenue,
+        reimbursable_cost: reimbursableCost,
+        service_fee_revenue: serviceFeeRevenue,
+        service_fee_cost: serviceFeeCost,
         revenue_lines: revenueLines,
         cost_lines: costLines,
         lines: charges.map((c) => ({
@@ -2090,6 +2180,7 @@ export class JobsService {
           cost: toCostLine(c),
           gp_amount: c.gp_amount != null ? Number(c.gp_amount) : null,
           is_provisional: c.is_provisional,
+          is_reimbursable: c.is_reimbursable,
         })),
         provisional: {
           revenue_total: provRev,
@@ -2139,6 +2230,7 @@ export class JobsService {
       this.assertDepartmentAccess(existing, access, "write");
 
       assertJobMutable(existing.status);
+      assertServiceJobOpsEditable(existing.job_type, existing.status);
 
       const {
         etd,
@@ -2150,6 +2242,7 @@ export class JobsService {
         d2d_sea_details: _d2dSea,
         load_type: _loadType,
         job_type: jobTypePatch,
+        service_job_details: serviceJobDetailsPatch,
         ...rest
       } = dto as UpdateJobDto & { is_consolidation?: boolean };
 
@@ -2219,6 +2312,43 @@ export class JobsService {
           },
           actorId,
         );
+      }
+
+      if (serviceJobDetailsPatch && updated.job_type === "SERVICE_JOB") {
+        await this.upsertServiceJobDetailsTx(
+          tx,
+          tenantId,
+          id,
+          serviceJobDetailsPatch,
+          actorId,
+        );
+        await this.maybeAdvanceServiceJobInProgress(
+          tx,
+          tenantId,
+          id,
+          serviceJobDetailsPatch,
+          actorId,
+        );
+      }
+
+      if (
+        updated.job_type === "SERVICE_JOB" &&
+        updated.status === "OPEN" &&
+        (dto.agent_id || updated.agent_id)
+      ) {
+        await tx.job.updateMany({
+          where: {
+            id,
+            tenant_id: tenantId,
+            status: "OPEN",
+            deleted_at: null,
+          },
+          data: {
+            status: "IN_PROGRESS",
+            status_code: "IN_PROGRESS",
+            updated_by: actorId,
+          },
+        });
       }
 
       return updated;
@@ -2374,6 +2504,27 @@ export class JobsService {
 
       if (job.status === "CANCELLED") {
         throw new BadRequestException("Cannot close a cancelled job.");
+      }
+
+      if (job.job_type === "SERVICE_JOB") {
+        const openAr = await tx.invoice.aggregate({
+          where: {
+            tenant_id: tenantId,
+            job_id: id,
+            deleted_at: null,
+            invoice_type: { in: ["CUSTOMER_INVOICE", "DEBIT_NOTE"] },
+            status: { notIn: ["CANCELLED", "VOID", "DRAFT"] },
+            balance_due: { gt: 0.0001 },
+          },
+          _count: { _all: true },
+        });
+        if (openAr._count._all > 0) {
+          if (!force || !isTenantAdminRole(access?.role)) {
+            throw new BadRequestException(
+              "Cannot close Service Job while open AR remains. Settle invoices or close with Tenant Admin force + reason.",
+            );
+          }
+        }
       }
 
       if (job.is_consolidation && !job.parent_job_id) {
@@ -3312,6 +3463,11 @@ export class JobsService {
       };
     }
 
+    const serviceRaw = job.service_job_details;
+    const service_job_details = serviceRaw
+      ? flattenServiceJobDetails(serviceRaw)
+      : null;
+
     return {
       ...job,
       origin_port_code: originPort?.code ?? null,
@@ -3330,7 +3486,99 @@ export class JobsService {
       sea_fcl_details,
       sea_lcl_details,
       air_details,
+      service_job_details,
     };
+  }
+
+  private async upsertServiceJobDetailsTx(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    jobId: string,
+    dto: import("./dto/service-job-details.dto").ServiceJobDetailsDto,
+    actorId?: string,
+  ) {
+    const split = splitServiceJobDetails(dto);
+    const existing = await tx.jobServiceDetail.findFirst({
+      where: { job_id: jobId, tenant_id: tenantId, deleted_at: null },
+    });
+    const prevPayload =
+      existing?.payload &&
+      typeof existing.payload === "object" &&
+      !Array.isArray(existing.payload)
+        ? (existing.payload as Record<string, unknown>)
+        : {};
+    const mergedPayload = { ...prevPayload, ...split.payload };
+
+    if (existing) {
+      await tx.jobServiceDetail.update({
+        where: { id: existing.id },
+        data: {
+          ...(dto.service_category !== undefined
+            ? { service_category: split.service_category }
+            : {}),
+          ...(dto.job_date !== undefined ? { job_date: split.job_date } : {}),
+          ...(dto.linked_freight_job_id !== undefined
+            ? { linked_freight_job_id: split.linked_freight_job_id }
+            : {}),
+          ...(dto.package_type !== undefined
+            ? { package_type: split.package_type }
+            : {}),
+          payload: mergedPayload as Prisma.InputJsonValue,
+          updated_by: actorId,
+        },
+      });
+    } else {
+      await tx.jobServiceDetail.create({
+        data: {
+          tenant_id: tenantId,
+          job_id: jobId,
+          service_category: split.service_category,
+          job_date: split.job_date,
+          linked_freight_job_id: split.linked_freight_job_id,
+          package_type: split.package_type,
+          payload: mergedPayload as Prisma.InputJsonValue,
+          created_by: actorId,
+          updated_by: actorId,
+        },
+      });
+    }
+
+    if (split.job_date) {
+      await tx.job.update({
+        where: { id: jobId },
+        data: { job_date: split.job_date, updated_by: actorId },
+      });
+    }
+  }
+
+  /** Auto OPEN → IN_PROGRESS when a vendor/agent is assigned on SERVICE_JOB details. */
+  private async maybeAdvanceServiceJobInProgress(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    jobId: string,
+    dto: import("./dto/service-job-details.dto").ServiceJobDetailsDto,
+    actorId?: string,
+  ) {
+    const vendorAssigned = !!(
+      dto.clearing_agent_vendor_id ||
+      dto.transporter_vendor_id ||
+      dto.issuing_vendor_id
+    );
+    if (!vendorAssigned) return;
+    const job = await tx.job.findFirst({
+      where: { id: jobId, tenant_id: tenantId, deleted_at: null },
+      select: { status: true, job_type: true },
+    });
+    if (!job || job.job_type !== "SERVICE_JOB") return;
+    if (job.status !== "OPEN") return;
+    await tx.job.update({
+      where: { id: jobId },
+      data: {
+        status: "IN_PROGRESS",
+        status_code: "IN_PROGRESS",
+        updated_by: actorId,
+      },
+    });
   }
 
   async getContainerFill(
@@ -4343,6 +4591,7 @@ export class JobsService {
           tax_amount: taxAmount,
           is_cost: isCost,
           is_provisional: dto.is_provisional ?? false,
+          is_reimbursable: dto.is_reimbursable ?? false,
           is_billable: dto.is_billable ?? true,
           party_id: dto.party_id,
           line_no: (maxLine._max.line_no ?? 0) + 1,

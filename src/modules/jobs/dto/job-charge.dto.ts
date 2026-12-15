@@ -64,6 +64,15 @@ export class CreateJobChargeDto {
   @IsBoolean()
   is_provisional?: boolean;
 
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      "Pass-through / reimbursable (duty, port charges). Split from service fees in P&L.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  is_reimbursable?: boolean;
+
   @ApiPropertyOptional({ default: true })
   @IsOptional()
   @IsBoolean()

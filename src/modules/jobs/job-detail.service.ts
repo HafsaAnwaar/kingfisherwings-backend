@@ -44,6 +44,7 @@ import {
 import {
   assertJobMutable,
   assertJobNotClosed,
+  assertServiceJobOpsEditable,
   assertTenantAdmin,
   isHandoffLimitedAudience,
   isJobClosed,
@@ -62,12 +63,14 @@ import {
 } from "../ops-activity/ops-continuum-path-hints";
 import { MasterLabelService } from "../masters/master-label.service";
 import { DeliveryAcknowledgementService } from "./delivery-acknowledgement.service";
+import { NotificationEmitterService } from "../notifications/notification-emitter.service";
 import {
   optionalFkPatch,
   resolveShowAllFk,
   syncShowAllNestedRefs,
 } from "./utils/show-all-fk.util";
 import { PassJobDepartmentDto } from "./dto/job-tab-panels.dto";
+import { flattenServiceJobDetails } from "./dto/service-job-details.dto";
 
 const DETAIL_TABS = [
   "show_all",
@@ -131,6 +134,7 @@ export class JobDetailService {
     private readonly labels: MasterLabelService,
     private readonly acknowledgement: DeliveryAcknowledgementService,
     private readonly lookups: JobLookupsService,
+    private readonly notifications: NotificationEmitterService,
   ) {}
 
   async getDetail(
@@ -334,6 +338,7 @@ export class JobDetailService {
   ) {
     const job = await this.loadJob(tenantId, id, permissions ?? undefined, role, actorId);
     assertJobMutable(job.status);
+    assertServiceJobOpsEditable(job.job_type, job.status);
     const limited = await this.resolveHandoffLimited(
       tenantId,
       job,
@@ -1038,6 +1043,21 @@ export class JobDetailService {
       });
       return row;
     });
+
+    if (
+      systemStatus === "COMPLETED" &&
+      job.job_type === "SERVICE_JOB" &&
+      job.status !== "COMPLETED"
+    ) {
+      void this.notifications.notifyFinanceStaff(tenantId, {
+        type: "JOB_MILESTONE_UPDATED",
+        title: "Service Job ready to invoice",
+        message: `Job ${job.job_number} is COMPLETED and ready for billing.`,
+        entity_type: "JOB",
+        entity_id: id,
+        link_path: `/jobs/${id}`,
+      });
+    }
 
     if (isPassToTransport) {
       const passDto: PassJobDepartmentDto = {
@@ -2187,6 +2207,7 @@ export class JobDetailService {
           land_details: true,
           road_freight_details: true,
           warehouse_booking_form: true,
+          service_job_details: true,
           transport_requests: {
             where: { deleted_at: null },
             orderBy: { created_at: "asc" },
@@ -2464,9 +2485,14 @@ export class JobDetailService {
     const isAir = AIR_JOB_TYPES.includes(job.job_type);
     const isSea = SEA_JOB_TYPES.includes(job.job_type);
     const mawb = isAir ? await this.airMawbFields(tenantId, job) : null;
-    // COMPLETED / DELIVERED stay editable; only CLOSED / CANCELLED lock fields.
+    // Freight: COMPLETED/DELIVERED stay editable. SERVICE_JOB COMPLETED locks ops fields.
     const closed =
-      job.status === "CLOSED" || job.status === "CANCELLED";
+      job.status === "CLOSED" ||
+      job.status === "CANCELLED" ||
+      (job.job_type === "SERVICE_JOB" && job.status === "COMPLETED");
+    const serviceDetails = job.service_job_details
+      ? flattenServiceJobDetails(job.service_job_details)
+      : null;
     return this.labels.enrichOne(tenantId, {
       id: job.id,
       job_number: job.job_number,
@@ -2475,6 +2501,15 @@ export class JobDetailService {
       status_label: statusMeta?.label ?? statusCode,
       job_date: job.job_date,
       job_type: job.job_type,
+      client_reference_no:
+        (job as { client_reference_no?: string | null }).client_reference_no ??
+        null,
+      client_reference_type:
+        (job as { client_reference_type?: string | null })
+          .client_reference_type ?? null,
+      billed_at:
+        (job as { billed_at?: Date | null }).billed_at ?? null,
+      service_job_details: serviceDetails,
       service_type: job.job_type,
       transport_mode: isAir ? "air" : isSea ? "sea" : "other",
       branch_id: job.branch_id,
@@ -2798,15 +2833,19 @@ export class JobDetailService {
     },
   ) {
     const lockedClosed = isJobClosed(job.status);
-    // COMPLETED / DELIVERED stay workable; only CLOSED / CANCELLED lock the envelope.
-    const closed = lockedClosed || job.status === "CANCELLED";
+    // Freight: COMPLETED/DELIVERED stay workable. SERVICE_JOB: COMPLETED locks ops edits.
+    const serviceJobCompleted =
+      job.job_type === "SERVICE_JOB" && job.status === "COMPLETED";
+    const closed =
+      lockedClosed || job.status === "CANCELLED" || serviceJobCompleted;
     const isAir = AIR_JOB_TYPES.includes(job.job_type);
     const isMaster = !job.parent_job_id;
     const canEditClosedDelivery =
       !!permissions?.includes(JOBS_PERMISSIONS.CLOSED_DELIVERY_EDIT);
     const isAdmin = isTenantAdminRole(role);
     const canRequestReopen =
-      (closed ||
+      (lockedClosed ||
+        job.status === "CANCELLED" ||
         job.status === "COMPLETED" ||
         job.status === "DELIVERED") &&
       !!permissions?.includes(JOBS_PERMISSIONS.UPDATE);

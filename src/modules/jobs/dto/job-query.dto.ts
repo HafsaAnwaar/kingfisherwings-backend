@@ -89,6 +89,14 @@ export class JobQueryDto {
   @IsEnum(JobType)
   job_type?: JobType;
 
+  @ApiPropertyOptional({
+    description:
+      "Filter SERVICE_JOB by service_category (join on job_service_details).",
+  })
+  @IsOptional()
+  @IsString()
+  service_category?: string;
+
   @ApiPropertyOptional({ format: "uuid" })
   @IsOptional()
   @IsUUID()

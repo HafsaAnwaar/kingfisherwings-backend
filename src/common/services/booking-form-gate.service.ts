@@ -29,6 +29,10 @@ export class BookingFormGateService {
     if (!quote) {
       return { complete: false, formKind: "none" };
     }
+    // SERVICE_JOB uses nested service_job_details — no freight booking form.
+    if (quote.job_type === "SERVICE_JOB") {
+      return { complete: true, formKind: "none" };
+    }
     if (quote.booking_form_is_complete) {
       return {
         complete: true,
@@ -121,6 +125,9 @@ export class BookingFormGateService {
             select: { is_complete: true },
           }),
         );
+      }
+      if (jobType === "SERVICE_JOB") {
+        return { complete: true, formKind: "none" };
       }
       if (jobType === "NVOCC_EXPORT" || jobType === "NVOCC_IMPORT") {
         // Prefer job-linked NVOCC booking form via booking on the job detail.

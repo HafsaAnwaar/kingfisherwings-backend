@@ -44,6 +44,18 @@ export function assertJobMutable(
   }
 }
 
+/** SERVICE_JOB only: COMPLETED locks ops field edits (freight COMPLETED stays editable). */
+export function assertServiceJobOpsEditable(
+  jobType: string | null | undefined,
+  status: JobStatus | string | null | undefined,
+): void {
+  if (jobType === "SERVICE_JOB" && status === "COMPLETED") {
+    throw new BadRequestException(
+      "Service Job is completed (ops locked). Reopen to edit ops fields, or proceed to invoice/close.",
+    );
+  }
+}
+
 export function isTenantAdminRole(role?: string | null): boolean {
   return role === UserRole.TENANT_ADMIN;
 }
